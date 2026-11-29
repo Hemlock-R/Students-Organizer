@@ -461,13 +461,16 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 .grade-part small { color: var(--text-muted); margin-top: 2px; }
 .grade-part-score { flex: none; text-align: right; font-weight: 650; }
 .grade-result { min-height: 20px; margin-top: 10px; font-weight: 650; color: var(--text); }
-.grade-scale-table { margin-top: 8px; }
-.grade-scale-head, .grade-scale-row { display: grid; grid-template-columns: minmax(50px, .7fr) minmax(65px, .9fr) minmax(100px, 1.3fr) minmax(65px, .9fr) 36px; gap: 8px; align-items: center; }
+.grade-scale-table { --grade-scale-columns: minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, .9fr) 28px; --grade-scale-gap: 8px; margin-top: 8px; }
+.grade-scale-head, .grade-scale-row { display: grid; grid-template-columns: var(--grade-scale-columns); gap: var(--grade-scale-gap); align-items: center; }
 .grade-scale-head { color: var(--text-muted); font-size: 13px; font-weight: 650; margin-bottom: 6px; }
+.grade-scale-head > * { min-width: 0; }
+.grade-scale-points-short { display: none; }
 .grade-scale-row { margin-top: 6px; }
 .grade-scale-row input { min-width: 0; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+.grade-scale-row > .icon-btn { width: 28px; height: 32px; justify-self: center; padding: 0; }
 .grade-scale-row input.grade-scale-duplicate { border-color: var(--warn); background: var(--warn-bg); outline: 2px solid var(--warn-border); outline-offset: 1px; }
-.grade-scale-range { color: var(--text-muted); font-size: 13px; }
+.grade-scale-range { min-width: 0; color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
 .grade-scale-note { margin-top: 10px; }
 .gpa-value { font-size: 30px; font-weight: 750; padding: 6px 0 2px; }
 .tabs { max-width: 780px; margin: 0 auto 18px; display: flex; gap: 6px; overflow-x: auto; border-bottom: 1px solid var(--border); }
@@ -502,7 +505,7 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
   .set-ctl select, .set-ctl input[type="time"], .set-ctl input[type="text"] { width: 100%; }
 }
 @media (max-width: 420px) {
-  .grade-scale-head, .grade-scale-row { grid-template-columns: minmax(36px, .7fr) minmax(48px, .9fr) minmax(75px, 1.2fr) minmax(45px, .8fr) 30px; gap: 5px; }
+  .grade-scale-table { --grade-scale-gap: 3px; }
   .grade-scale-row input { padding: 8px 5px; font-size: 13px; }
   .grade-scale-head { font-size: 11px; }
 }
@@ -599,7 +602,9 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
   .folder-detail-head .head-actions { flex: 1 1 100%; width: 100%; justify-content: flex-start; }
   .folder-detail-head .head-actions .hint { flex: 1 1 100%; }
   .folder-detail-head .head-actions .btn { flex: 1 1 120px; min-height: 44px; }
-  .grade-scale-head { grid-template-columns: 1fr 1fr 1fr 36px; }
+  .grade-scale-table { --grade-scale-gap: 4px; }
+  .grade-scale-points-full { display: none; }
+  .grade-scale-points-short { display: inline; }
   .grade-part { align-items: flex-start; }
   .dl-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .dl-due { grid-column: 2 / 3; text-align: left; white-space: normal; }

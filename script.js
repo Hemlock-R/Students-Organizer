@@ -2135,7 +2135,7 @@
       h += '<div class="card" id="gradingScaleCard"><div class="card-head"><h2>Grading scale</h2><div class="head-actions">' +
         '<button type="button" class="btn btn-ghost btn-small" data-action="reset-grade-scale">Reset to default</button>' +
         '<button type="button" class="btn btn-ghost btn-small" data-action="add-grade-scale">Add row</button></div></div>' +
-        '<div class="grade-scale-table"><div class="grade-scale-head"><span>Letter</span><span>Minimum %</span><span>Range</span><span>Grade points</span><span></span></div>' +
+        '<div class="grade-scale-table"><div class="grade-scale-head"><span>Letter</span><span>Minimum %</span><span>Range</span><span class="grade-scale-points-title"><span class="grade-scale-points-full">Grade points</span><span class="grade-scale-points-short">Points</span></span><span></span></div>' +
         scaleRows.map(function (row) {
           return '<div class="grade-scale-row">' +
             '<input type="text" aria-label="Grade letter" data-grade-letter="' + row.index + '" value="' + esc(row.letter) + '">' +
