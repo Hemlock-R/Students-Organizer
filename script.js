@@ -37,7 +37,7 @@
     /* A2. App info */
     const APP_INFO = {
       NAME: 'StudyDesk',
-      VERSION: '1.4.0',
+      VERSION: '1.4.1',
 
       /* Set a Tally form URL to enable Settings > Feedback. */
       TALLY_FORM_URL: 'https://tally.so/r/NqXDdl',   // <-- PASTE YOUR TALLY LINK HERE
@@ -75,10 +75,13 @@
       defaultTime: APP_SETTINGS.DEFAULT_DUE_TIME,
       extraTasks: APP_SETTINGS.EXTRA_WEEKLY_TASKS.slice(),
       gradingScale: [
-        { letter: 'A', minimum: 80, points: 4 },
-        { letter: 'B', minimum: 70, points: 3 },
-        { letter: 'C', minimum: 60, points: 2 },
-        { letter: 'D', minimum: 50, points: 1 },
+        { letter: 'A+', minimum: 80, points: 4 },
+        { letter: 'A-', minimum: 75, points: 3.5 },
+        { letter: 'B+', minimum: 70, points: 3 },
+        { letter: 'B-', minimum: 65, points: 2.5 },
+        { letter: 'C+', minimum: 60, points: 2 },
+        { letter: 'C-', minimum: 55, points: 1.5 },
+        { letter: 'D+', minimum: 50, points: 1 },
         { letter: 'F', minimum: 0, points: 0 }
       ],
       widgets: []                                        // ids of the dashboard widgets switched on in Settings
@@ -285,11 +288,37 @@
       return { percentage: percentage, earnedMarks: earnedMarks, scoredWeight: scoredWeight, scored: scored, total: course.gradeParts.length };
     }
 
+    function sortedGradeScaleRows(includeBlank) {
+      return state.settings.gradingScale.map(function (row, index) {
+        return { letter: row.letter, minimum: row.minimum, points: row.points, index: index };
+      }).filter(function (row) { return includeBlank || row.letter.trim(); })
+        .sort(function (a, b) { return b.minimum - a.minimum || a.index - b.index; });
+    }
+
+    function gradeRangeForRow(row, sortedScale) {
+      const rowIndex = sortedScale.findIndex(function (candidate) { return candidate.index === row.index; });
+      let higher = null;
+      for (let i = rowIndex - 1; i >= 0; i--) {
+        if (sortedScale[i].minimum > row.minimum) {
+          higher = sortedScale[i];
+          break;
+        }
+      }
+      return row.minimum + ' to ' + (higher ? 'under ' + higher.minimum : '100');
+    }
+
     function gradeForPercentage(percentage) {
-      if (!Number.isFinite(percentage) || !state.settings.gradingScale.length) return { letter: '', points: null };
-      const scale = state.settings.gradingScale.slice().sort(function (a, b) { return b.minimum - a.minimum; });
+      const scale = sortedGradeScaleRows(false);
+      if (!Number.isFinite(percentage) || !scale.length) return { letter: '', points: null };
       for (let i = 0; i < scale.length; i++) {
-        if (percentage >= scale[i].minimum) return { letter: scale[i].letter, points: scale[i].points };
+        if (percentage >= scale[i].minimum) {
+          return {
+            letter: scale[i].letter,
+            points: scale[i].points,
+            minimum: scale[i].minimum,
+            range: gradeRangeForRow(scale[i], scale)
+          };
+        }
       }
       return { letter: '', points: null };
     }
@@ -297,6 +326,7 @@
     function semesterGPA() {
       let pointsCredits = 0;
       let credits = 0;
+      let courseCount = 0;
       rootFolders().forEach(function (course) {
         const standing = courseStanding(course);
         const courseCredits = Number(course.credits);
@@ -305,10 +335,11 @@
           if (Number.isFinite(grade.points)) {
             pointsCredits += grade.points * courseCredits;
             credits += courseCredits;
+            courseCount++;
           }
         }
       });
-      return credits > 0 ? pointsCredits / credits : null;
+      return credits > 0 ? { points: pointsCredits / credits, courseCount: courseCount } : null;
     }
 
     /* Draws a small inline icon (no external icon library needed). */
@@ -662,12 +693,11 @@
         const minimum = Number(row.minimum);
         const points = Number(row.points);
         return {
-          letter: row.letter.trim().slice(0, 10),
+          letter: row.letter.trim(),
           minimum: Number.isFinite(minimum) ? Math.max(0, Math.min(100, minimum)) : 0,
           points: Number.isFinite(points) ? Math.max(0, points) : 0
         };
-      }).filter(function (row) { return row.letter; });
-      if (!set.gradingScale.length) set.gradingScale = DEFAULT_SETTINGS.gradingScale.map(function (row) { return Object.assign({}, row); });
+      });
       st.settings = set;
       return st;
     }
@@ -1011,8 +1041,8 @@
       const card = document.createElement('div');
       card.className = 'card';
       card.innerHTML = '<div class="card-head"><h2>Semester GPA</h2></div>' +
-        '<div class="gpa-value">' + gpa.toFixed(2) + '</div>' +
-        '<p class="hint">Based on courses with scored marks and credits.</p>';
+        '<div class="gpa-value">' + gpa.points.toFixed(2) + '</div>' +
+        '<p class="hint">Based on ' + gpa.courseCount + ' ' + (gpa.courseCount === 1 ? 'course' : 'courses') + ' with scored marks and credits.</p>';
       card.className = 'card semester-gpa-card';
       area.appendChild(card);
     }
@@ -1074,7 +1104,7 @@
           (depth === 0 ? '<span class="fold-tile">' + icon('folder') + '</span>' : '<span class="fold-mini">' + icon('folder') + '</span>') +
           '<span class="name">' + esc(f.name) + '</span><span class="num">' + fileCountDeep(f.id) + '</span>' +
           (hasKids ? '<span class="chev ' + (open ? 'open' : '') + '">' + icon('chev') + '</span>' : '') + '</button>' +
-          (depth === 0 ? '<button class="icon-btn" data-action="open-grades" data-id="' + esc(f.id) + '" aria-label="Grades for ' + esc(f.name) + '">' + 'G' + '</button>' : '') +
+          (depth === 0 ? '<button class="icon-btn" data-action="open-grades" data-id="' + esc(f.id) + '" aria-label="Grades for ' + esc(f.name) + '" title="Open Grades for ' + esc(f.name) + '">' + 'G' + '</button>' : '') +
           (depth < APP_SETTINGS.MAX_FOLDER_DEPTH - 1 ? '<button class="icon-btn" data-action="new-folder" data-parent="' + esc(f.id) + '" aria-label="New subfolder in ' + esc(f.name) + '">' + icon('plus') + '</button>' : '') +
           '<button class="icon-btn danger" data-action="delete-folder" data-id="' + esc(f.id) + '" aria-label="Delete folder ' + esc(f.name) + '">' + icon('trash') + '</button></div>' +
           (open ? folderTreeHTML(f.id) : '');
@@ -1724,6 +1754,12 @@
           saveState();
           renderSettings();
           break;
+        case 'reset-grade-scale':
+          state.settings.gradingScale = DEFAULT_SETTINGS.gradingScale.map(function (row) { return Object.assign({}, row); });
+          saveState();
+          renderSettings();
+          toast('Grading scale reset to default');
+          break;
         case 'pick-files': $('fileInput').click(); break;
         case 'view-file': openFileViewer(id); break;
         case 'remove-file': removeFile(id); break;
@@ -1838,15 +1874,15 @@
         const minimum = row.querySelector('[data-grade-minimum]');
         const points = row.querySelector('[data-grade-points]');
         if (!letter) return;
-        const minValue = Number(minimum.value);
-        const pointValue = Number(points.value);
+        const minValue = parseFloat(minimum.value);
+        const pointValue = parseFloat(points.value);
         scale.push({
-          letter: letter.value.trim().slice(0, 10),
+          letter: letter.value.trim(),
           minimum: Number.isFinite(minValue) ? Math.max(0, Math.min(100, minValue)) : 0,
           points: Number.isFinite(pointValue) ? Math.max(0, pointValue) : 0
         });
       });
-      state.settings.gradingScale = scale.filter(function (row) { return row.letter; });
+      state.settings.gradingScale = scale;
       saveState();
       renderAll();
     }
@@ -1919,14 +1955,15 @@
         '<div class="grades-head"><div><h2>' + esc(course.name) + ' Grades</h2><p class="hint">Check these weights against your course outline.</p></div>' +
         '<button type="button" class="btn btn-ghost btn-small" data-action="close-dialog">Close</button></div>' +
         '<div class="grade-grid">' +
-        '<div class="card"><div class="card-head"><h2>Current standing</h2>' + (grade ? '<span class="badge type-project">' + esc(grade.letter) + (grade.points !== null ? ' · ' + grade.points.toFixed(1) + ' pts' : '') + '</span>' : '') + '</div>' +
-        '<div class="grade-standing">' + (pct === null ? '<strong>No marks entered</strong>' : '<strong>' + pct.toFixed(1) + '%</strong>') + '</div>' +
+        '<div class="card"><div class="card-head"><h2>Current standing</h2>' + (grade ? '<span class="badge type-project">' + esc(grade.letter) + (grade.points !== null ? ' · ' + grade.points + ' pts' : '') + '</span>' : '') + '</div>' +
+        '<div class="grade-standing">' + (pct === null ? '<strong>No marks entered</strong>' : '<strong>' + pct.toFixed(1) + '%</strong>' +
+          (grade && grade.range ? '<span class="grade-current-result"> = ' + esc(grade.letter) + ' (' + esc(grade.range) + ')</span>' : '')) + '</div>' +
         '<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + (pct === null ? 0 : Math.round(pct)) + '"><div style="width:' + (pct === null ? 0 : Math.round(pct)) + '%"></div></div>' +
         '<p class="hint grade-mark-count">' + standing.scored + ' of ' + standing.total + ' marks earned</p></div>' +
         '<div class="card"><div class="card-head"><h2>Course details</h2></div>' +
         '<label class="field"><span>Credits</span><input type="number" min="0" step="0.5" data-grade-credit="' + esc(course.id) + '" value="' + (course.credits === '' ? '' : esc(course.credits)) + '" placeholder="e.g. 3"></label>' +
         '<p class="grade-total">Total weight: <strong>' + Number(totalWeight).toFixed(1) + '%</strong></p>' +
-        (Math.abs(totalWeight - 100) > 0.01 ? '<p class="hint grade-warning">The total weight is not 100%.</p>' : '') + '</div>' +
+        (course.gradeParts.length > 0 && Math.abs(totalWeight - 100) > 0.01 ? '<p class="hint grade-warning">The total weight is not 100%.</p>' : '') + '</div>' +
         '</div>';
 
       html += '<div class="card grade-parts-card"><div class="card-head"><h2>Grade parts</h2><button type="button" class="btn btn-small" data-action="add-grade-part" data-id="' + esc(course.id) + '">Add a part</button></div>';
@@ -1982,7 +2019,8 @@
       const maxRaw = $('gpMax').value.trim();
       if (!name) { $('gpError').textContent = 'Enter a name.'; return; }
       if (!Number.isFinite(weight) || weight < 0) { $('gpError').textContent = 'Enter a valid weight.'; return; }
-      if ((scoreRaw && !maxRaw) || (!scoreRaw && maxRaw)) { $('gpError').textContent = 'Enter both score and max, or leave both empty.'; return; }
+      if (scoreRaw && !maxRaw) { $('gpError').textContent = 'Enter the maximum score before saving.'; return; }
+      if (!scoreRaw && maxRaw) { $('gpError').textContent = 'Enter both score and max, or leave both empty.'; return; }
       const score = scoreRaw ? Number(scoreRaw) : null;
       const max = maxRaw ? Number(maxRaw) : null;
       if ((score !== null && (!Number.isFinite(score) || score < 0)) || (max !== null && (!Number.isFinite(max) || max <= 0))) {
@@ -2042,7 +2080,14 @@
       const needed = ((target - earnedMarks) / weight) * 100;
       if (needed <= 0) result.textContent = 'Your target is already secured.';
       else if (needed > 100) result.textContent = 'Your target is not reachable with this part.';
-      else result.textContent = 'You need ' + needed.toFixed(1) + '% on ' + part.name + ' (' + weight.toFixed(1) + '% weight).';
+      else {
+        const targetGrade = gradeForPercentage(target);
+        const article = targetGrade.letter && /^[AF]/i.test(targetGrade.letter) ? 'an ' : 'a ';
+        const targetBoundary = targetGrade.letter ?
+          ' to finish at ' + target.toFixed(1) + '% for ' + article + targetGrade.letter + ' (' + targetGrade.range + ')' :
+          ' to reach your target';
+        result.textContent = 'You need ' + needed.toFixed(1) + '% on ' + part.name + targetBoundary + '.';
+      }
     }
 
     /* Turns [[value, label], ...] into <option> tags with the current one selected. */
@@ -2058,6 +2103,13 @@
       const days = function (n) { return [n, n + (n === 1 ? ' day' : ' days')]; };
       const urgent = [1, 2, 3, 5].map(days);
       const soon = [3, 5, 7, 10, 14, 21, 30].map(days);
+      const scaleRows = sortedGradeScaleRows(true);
+      const activeScaleRows = sortedGradeScaleRows(false);
+      const hasDuplicateMinimum = activeScaleRows.some(function (row, index) {
+        return activeScaleRows.some(function (other, otherIndex) {
+          return index !== otherIndex && row.minimum === other.minimum;
+        });
+      });
 
       let h = '<div class="settings-wrap">';
 
@@ -2078,15 +2130,21 @@
           '<select data-setting="theme" aria-label="Theme">' + optionsHTML([['system', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']], st.theme) + '</select>') +
         '</div>';
 
-      h += '<div class="card" id="gradingScaleCard"><div class="card-head"><h2>Grading scale</h2><button type="button" class="btn btn-ghost btn-small" data-action="add-grade-scale">Add row</button></div>' +
-        '<div class="grade-scale-table"><div class="grade-scale-head"><span>Letter</span><span>Minimum %</span><span>Grade points</span><span></span></div>' +
-        state.settings.gradingScale.map(function (row, index) {
+      h += '<div class="card" id="gradingScaleCard"><div class="card-head"><h2>Grading scale</h2><div class="head-actions">' +
+        '<button type="button" class="btn btn-ghost btn-small" data-action="reset-grade-scale">Reset to default</button>' +
+        '<button type="button" class="btn btn-ghost btn-small" data-action="add-grade-scale">Add row</button></div></div>' +
+        '<div class="grade-scale-table"><div class="grade-scale-head"><span>Letter</span><span>Minimum %</span><span>Range</span><span>Grade points</span><span></span></div>' +
+        scaleRows.map(function (row) {
           return '<div class="grade-scale-row">' +
-            '<input type="text" maxlength="10" aria-label="Grade letter" data-grade-letter="' + index + '" value="' + esc(row.letter) + '">' +
-            '<input type="number" min="0" max="100" step="0.1" aria-label="Minimum percentage" data-grade-minimum="' + index + '" value="' + esc(row.minimum) + '">' +
-            '<input type="number" min="0" step="0.1" aria-label="Grade points" data-grade-points="' + index + '" value="' + esc(row.points) + '">' +
-            '<button type="button" class="icon-btn danger" data-action="remove-grade-scale" data-index="' + index + '" aria-label="Remove grading scale row">&times;</button></div>';
-        }).join('') + '</div></div>';
+            '<input type="text" aria-label="Grade letter" data-grade-letter="' + row.index + '" value="' + esc(row.letter) + '">' +
+            '<input type="number" min="0" max="100" step="any" aria-label="Minimum percentage" data-grade-minimum="' + row.index + '" value="' + esc(row.minimum) + '">' +
+            '<span class="grade-scale-range">' + esc(row.letter.trim() ? gradeRangeForRow(row, activeScaleRows) : '-') + '</span>' +
+            '<input type="number" min="0" step="any" aria-label="Grade points" data-grade-points="' + row.index + '" value="' + esc(row.points) + '">' +
+            '<button type="button" class="icon-btn danger" data-action="remove-grade-scale" data-index="' + row.index + '" aria-label="Remove grading scale row">&times;</button></div>';
+        }).join('') + '</div>' +
+        (hasDuplicateMinimum ? '<p class="hint grade-warning">Two or more grades share the same minimum percentage.</p>' : '') +
+        (activeScaleRows.every(function (row) { return row.minimum !== 0; }) ? '<p class="hint grade-warning">Add a grade with a minimum of 0%.</p>' : '') +
+        '<p class="hint grade-scale-note">Default scale. Edit it to match your university&#39;s handbook.</p></div>';
 
       h += '<div class="card"><div class="card-head"><h2>Deadlines and calendar</h2></div>' +
         setRow('Red alert when due within', 'These deadlines show in red on the banner and alerts.',

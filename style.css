@@ -445,6 +445,7 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 .grade-grid .card { margin: 0; }
 .grade-standing { margin: 8px 0; }
 .grade-standing strong { font-size: 32px; }
+.grade-current-result { margin-left: 8px; color: var(--text-muted); font-weight: 600; }
 .grade-mark-count { margin-top: 8px; }
 .grade-total { margin-top: 12px; }
 .grade-warning { color: var(--warn); }
@@ -458,10 +459,12 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 .grade-part-score { flex: none; text-align: right; font-weight: 650; }
 .grade-result { min-height: 20px; margin-top: 10px; font-weight: 650; color: var(--text); }
 .grade-scale-table { margin-top: 8px; }
-.grade-scale-head, .grade-scale-row { display: grid; grid-template-columns: 1fr 1fr 1fr 36px; gap: 8px; align-items: center; }
+.grade-scale-head, .grade-scale-row { display: grid; grid-template-columns: minmax(50px, .7fr) minmax(65px, .9fr) minmax(100px, 1.3fr) minmax(65px, .9fr) 36px; gap: 8px; align-items: center; }
 .grade-scale-head { color: var(--text-muted); font-size: 13px; font-weight: 650; margin-bottom: 6px; }
 .grade-scale-row { margin-top: 6px; }
 .grade-scale-row input { min-width: 0; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+.grade-scale-range { color: var(--text-muted); font-size: 13px; }
+.grade-scale-note { margin-top: 10px; }
 .gpa-value { font-size: 30px; font-weight: 750; padding: 6px 0 2px; }
 .tabs { max-width: 780px; margin: 0 auto 18px; display: flex; gap: 6px; overflow-x: auto; border-bottom: 1px solid var(--border); }
 .settings-copyright { margin: 20px 0 4px; text-align: center; font-size: 12px; color: var(--text-muted); }
@@ -493,6 +496,11 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
   .set-row { flex-direction: column; align-items: stretch; gap: 8px; }
   .set-ctl { justify-content: stretch; }
   .set-ctl select, .set-ctl input[type="time"], .set-ctl input[type="text"] { width: 100%; }
+}
+@media (max-width: 420px) {
+  .grade-scale-head, .grade-scale-row { grid-template-columns: minmax(36px, .7fr) minmax(48px, .9fr) minmax(75px, 1.2fr) minmax(45px, .8fr) 30px; gap: 5px; }
+  .grade-scale-row input { padding: 8px 5px; font-size: 13px; }
+  .grade-scale-head { font-size: 11px; }
 }
 
 /* 12e. Donations */
