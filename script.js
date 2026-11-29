@@ -2105,10 +2105,11 @@
       const soon = [3, 5, 7, 10, 14, 21, 30].map(days);
       const scaleRows = sortedGradeScaleRows(true);
       const activeScaleRows = sortedGradeScaleRows(false);
-      const hasDuplicateMinimum = activeScaleRows.some(function (row, index) {
-        return activeScaleRows.some(function (other, otherIndex) {
-          return index !== otherIndex && row.minimum === other.minimum;
-        });
+      const duplicateMinimumIndexes = new Set();
+      activeScaleRows.forEach(function (row) {
+        if (activeScaleRows.some(function (other) { return other.index !== row.index && other.minimum === row.minimum; })) {
+          duplicateMinimumIndexes.add(row.index);
+        }
       });
 
       let h = '<div class="settings-wrap">';
@@ -2137,12 +2138,14 @@
         scaleRows.map(function (row) {
           return '<div class="grade-scale-row">' +
             '<input type="text" aria-label="Grade letter" data-grade-letter="' + row.index + '" value="' + esc(row.letter) + '">' +
-            '<input type="number" min="0" max="100" step="any" aria-label="Minimum percentage" data-grade-minimum="' + row.index + '" value="' + esc(row.minimum) + '">' +
+            '<input type="number" min="0" max="100" step="any" aria-label="Minimum percentage" data-grade-minimum="' + row.index + '"' +
+            (duplicateMinimumIndexes.has(row.index) ? ' class="grade-scale-duplicate" aria-invalid="true" title="Same minimum as another grade"' : '') +
+            ' value="' + esc(row.minimum) + '">' +
             '<span class="grade-scale-range">' + esc(row.letter.trim() ? gradeRangeForRow(row, activeScaleRows) : '-') + '</span>' +
             '<input type="number" min="0" step="any" aria-label="Grade points" data-grade-points="' + row.index + '" value="' + esc(row.points) + '">' +
             '<button type="button" class="icon-btn danger" data-action="remove-grade-scale" data-index="' + row.index + '" aria-label="Remove grading scale row">&times;</button></div>';
         }).join('') + '</div>' +
-        (hasDuplicateMinimum ? '<p class="hint grade-warning">Two or more grades share the same minimum percentage.</p>' : '') +
+        (duplicateMinimumIndexes.size ? '<p class="hint grade-warning">Two or more grades share the same minimum percentage.</p>' : '') +
         (activeScaleRows.every(function (row) { return row.minimum !== 0; }) ? '<p class="hint grade-warning">Add a grade with a minimum of 0%.</p>' : '') +
         '<p class="hint grade-scale-note">Default scale. Edit it to match your university&#39;s handbook.</p></div>';
 

@@ -463,6 +463,7 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 .grade-scale-head { color: var(--text-muted); font-size: 13px; font-weight: 650; margin-bottom: 6px; }
 .grade-scale-row { margin-top: 6px; }
 .grade-scale-row input { min-width: 0; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+.grade-scale-row input.grade-scale-duplicate { border-color: var(--warn); background: var(--warn-bg); outline: 2px solid var(--warn-border); outline-offset: 1px; }
 .grade-scale-range { color: var(--text-muted); font-size: 13px; }
 .grade-scale-note { margin-top: 10px; }
 .gpa-value { font-size: 30px; font-weight: 750; padding: 6px 0 2px; }
