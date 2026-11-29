@@ -303,6 +303,8 @@ svg.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-wid
 .folder-item { display: flex; align-items: center; gap: 6px; }
 .folder-item + .folder-item { margin-top: 6px; }
 .folder-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); transition: all 0.2s ease; }
+.folder-grade-btn { flex: none; width: 44px; height: 44px; border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
+.folder-grade-btn:hover { border-color: var(--primary); background: var(--primary); color: var(--on-primary); }
 .folder-pick:hover { background: var(--surface-2); border-color: var(--primary); }
 .folder-pick[aria-pressed="true"] { border-color: var(--primary); background: var(--primary-soft); }
 .folder-pick .name { flex: 1; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -435,6 +437,7 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 .subfolder .name { flex: 1; min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
 .subfolder .num { font-size: 13px; color: var(--text-muted); }
 .card-head .head-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.folder-header-grade-btn { min-height: 44px; }
 
 /* 12c. Settings */
 .settings-wrap { max-width: 780px; margin: 0 auto; }
@@ -592,6 +595,10 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 @media (max-width: 640px) {
   /* Stack deadline rows */
   .grade-grid { grid-template-columns: 1fr; }
+  .folder-detail-head { align-items: flex-start; flex-wrap: wrap; }
+  .folder-detail-head .head-actions { flex: 1 1 100%; width: 100%; justify-content: flex-start; }
+  .folder-detail-head .head-actions .hint { flex: 1 1 100%; }
+  .folder-detail-head .head-actions .btn { flex: 1 1 120px; min-height: 44px; }
   .grade-scale-head { grid-template-columns: 1fr 1fr 1fr 36px; }
   .grade-part { align-items: flex-start; }
   .dl-row { grid-template-columns: auto minmax(0, 1fr) auto; }

@@ -37,7 +37,7 @@
     /* A2. App info */
     const APP_INFO = {
       NAME: 'StudyDesk',
-      VERSION: '1.4.1',
+      VERSION: '1.4.2',
 
       /* Set a Tally form URL to enable Settings > Feedback. */
       TALLY_FORM_URL: 'https://tally.so/r/NqXDdl',   // <-- PASTE YOUR TALLY LINK HERE
@@ -365,6 +365,7 @@
         alert: 'M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
         clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
         book: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5',
+        chart: 'M3 3v18h18M8 16v-5M13 16V7M18 16V4',
         share: 'M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13'
       };
       return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="' + (paths[name] || '') + '"/></svg>';
@@ -1104,7 +1105,7 @@
           (depth === 0 ? '<span class="fold-tile">' + icon('folder') + '</span>' : '<span class="fold-mini">' + icon('folder') + '</span>') +
           '<span class="name">' + esc(f.name) + '</span><span class="num">' + fileCountDeep(f.id) + '</span>' +
           (hasKids ? '<span class="chev ' + (open ? 'open' : '') + '">' + icon('chev') + '</span>' : '') + '</button>' +
-          (depth === 0 ? '<button class="icon-btn" data-action="open-grades" data-id="' + esc(f.id) + '" aria-label="Grades for ' + esc(f.name) + '" title="Open Grades for ' + esc(f.name) + '">' + 'G' + '</button>' : '') +
+          (depth === 0 ? '<button class="icon-btn folder-grade-btn" data-action="open-grades" data-id="' + esc(f.id) + '" aria-label="Grades" title="Open Grades for ' + esc(f.name) + '">' + icon('chart') + '</button>' : '') +
           (depth < APP_SETTINGS.MAX_FOLDER_DEPTH - 1 ? '<button class="icon-btn" data-action="new-folder" data-parent="' + esc(f.id) + '" aria-label="New subfolder in ' + esc(f.name) + '">' + icon('plus') + '</button>' : '') +
           '<button class="icon-btn danger" data-action="delete-folder" data-id="' + esc(f.id) + '" aria-label="Delete folder ' + esc(f.name) + '">' + icon('trash') + '</button></div>' +
           (open ? folderTreeHTML(f.id) : '');
@@ -1151,12 +1152,12 @@
       }).join('') + '</nav>' : '';
 
       const canAddSub = folderDepth(f.id) < APP_SETTINGS.MAX_FOLDER_DEPTH - 1;
-      let html = crumbs + '<div class="card-head"><div class="folder-title ' + (f.parentId ? 'is-sub' : 'is-main') + '" style="--c:' + color + '">' +
+      let html = crumbs + '<div class="card-head folder-detail-head"><div class="folder-title ' + (f.parentId ? 'is-sub' : 'is-main') + '" style="--c:' + color + '">' +
         (f.parentId ? '<span class="fold-mini">' + icon('folder') + '</span>' : '<span class="fold-tile big">' + icon('folder') + '</span>') +
         '<div><h2>' + esc(f.name) + '</h2><span class="kind">' + (f.parentId ? 'Subfolder in ' + esc(folderById(f.parentId) ? folderById(f.parentId).name : '') : 'Main folder') + '</span></div></div>' +
         '<div class="head-actions"><span class="hint">' + files.length + (files.length === 1 ? ' file here' : ' files here') + '</span>' +
         (canAddSub ? '<button class="btn btn-ghost btn-small" data-action="new-folder" data-parent="' + esc(f.id) + '">' + icon('plus') + '<span>New subfolder</span></button>' : '') +
-        '<button class="btn btn-ghost btn-small" data-action="open-grades" data-id="' + esc(rootOf(f.id).id) + '">Grades</button>' +
+        '<button class="btn btn-small folder-header-grade-btn" data-action="open-grades" data-id="' + esc(rootOf(f.id).id) + '">' + icon('chart') + '<span>Grades</span></button>' +
         '</div></div>';
 
       if (subs.length) {
