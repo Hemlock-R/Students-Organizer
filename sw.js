@@ -1,7 +1,7 @@
 /* StudyDesk copyright 2026 RANSFORD VINDINOBA. all rights reserved */
 
 /* Optional offline cache. Bump CACHE_NAME to update it. */
-const CACHE_NAME = 'studydesk-v27';
+const CACHE_NAME = 'studydesk-v28';
 const APP_SHELL = ['./', './style.css', './script.js'];
 const APP_SHELL_URLS = APP_SHELL.map(function (path) { return new URL(path, self.location.href).href; });
 

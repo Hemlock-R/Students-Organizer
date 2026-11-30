@@ -10,12 +10,12 @@
   --navy-800: #12274a;
 
   /* Light theme colors */
-  --bg: #eef2f7;            /* page background */
+  --bg: #e8edf4;            /* page background */
   --surface: #ffffff;       /* card surface */
-  --surface-2: #f6f8fb;     /* inner panels */
+  --surface-2: #f2f5f9;     /* inner panels */
   --text: #17233b;          /* main text */
-  --text-muted: #5b6b86;    /* secondary text */
-  --border: #dde4ee;        /* borders and dividers */
+  --text-muted: #4b5870;    /* secondary text */
+  --border: #7a8799;        /* borders and dividers */
 
   /* Action color */
   --primary: #2457d6;
@@ -24,13 +24,14 @@
   --focus: #2f6fed;
 
   /* Status colors */
-  --danger: #b4232f;  --danger-bg: #fdecee;  --danger-border: #f4b6bd;
-  --warn: #8a4b00;    --warn-bg: #fff3d4;    --warn-border: #efcf83;
-  --ok: #176b3c;      --ok-bg: #e2f5ea;      --ok-border: #a9dcbd;
+  --danger: #b4232f;  --danger-bg: #fdecee;  --danger-border: #b4232f;
+  --warn: #8a4b00;    --warn-bg: #fff3d4;    --warn-border: #8a4b00;
+  --ok: #176b3c;      --ok-bg: #e2f5ea;      --ok-border: #176b3c;
 
   --hero-bg: #12274a;
+  --done-opacity: 1;
   --radius: 14px;
-  --shadow: 0 1px 2px rgba(15, 35, 70, .06), 0 4px 14px rgba(15, 35, 70, .04);
+  --shadow: 0 1px 3px rgba(15, 35, 70, .12), 0 6px 18px rgba(15, 35, 70, .08);
 
   --font: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
 }
@@ -52,6 +53,7 @@
     --warn: #ffc766;    --warn-bg: #3a2d12;    --warn-border: #6d5422;
     --ok: #75dca0;      --ok-bg: #12341f;      --ok-border: #25603b;
     --hero-bg: #1b3566;
+    --done-opacity: .55;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3);
   }
 }
@@ -73,6 +75,7 @@
     --warn: #ffc766;    --warn-bg: #3a2d12;    --warn-border: #6d5422;
     --ok: #75dca0;      --ok-bg: #12341f;      --ok-border: #25603b;
     --hero-bg: #1b3566;
+    --done-opacity: .55;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3);
 }
 :root[data-theme="light"] { color-scheme: light; }
@@ -340,7 +343,7 @@ svg.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-wid
 .chips { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
 .chip { display: block; font-size: 12px; line-height: 1.3; padding: 2px 6px; border-radius: 5px; border-left: 3px solid var(--c); background: var(--surface-2); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .cell:hover .chip { background: var(--surface); }
-.chip.is-done { opacity: .55; text-decoration: line-through; }
+.chip.is-done { opacity: var(--done-opacity); text-decoration: line-through; }
 .chip.type-exam-chip { font-weight: 700; }
 .more { font-size: 12px; color: var(--text-muted); padding-left: 4px; }
 
