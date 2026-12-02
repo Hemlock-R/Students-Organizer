@@ -37,7 +37,7 @@
     /* A2. App info */
     const APP_INFO = {
       NAME: 'StudyDesk',
-      VERSION: '1.4.2',
+      VERSION: '1.4.3',
 
       /* Set a Tally form URL to enable Settings > Feedback. */
       TALLY_FORM_URL: 'https://tally.so/r/NqXDdl',   // <-- PASTE YOUR TALLY LINK HERE
@@ -46,23 +46,11 @@
       CONTACT_EMAIL: '',    // <-- e.g. 'hello@yourdomain.com'
 
       /* Update when the Privacy policy changes. */
-      PRIVACY_UPDATED: 'November 20, 2026',
+      PRIVACY_UPDATED: 'December 2, 2026',
 
-      /* Optional donations: configure the payment URL and donor-details endpoint below. */
-      DONATE_ENABLED: true,           // set to false to hide every donate button and banner
-      DONATE_URL: '',                 // <-- PASTE YOUR PAYMENT LINK HERE (must start with https://)
-      DONATE_AMOUNT_PARAM: '',        // optional, e.g. 'amount'
-      DONATE_AMOUNT_MULTIPLIER: 1,    // optional, e.g. 100 if your provider counts in pesewas
-      DONATE_INFO_ENDPOINT: '',       // <-- PASTE YOUR FORMSPREE (or similar) ADDRESS HERE
-      DONATE_CURRENCY: 'GHS',         // shown next to the amounts
-      DONATE_AMOUNTS: [5, 10, 20, 50],// quick amount buttons in the donate form
-
-      /* Donation banner timing. */
-      DONATE_FIRST_AFTER_OPENS: 4,    // not before the 4th time the app is opened
-      DONATE_REMIND_EVERY_DAYS: 14,   // then at most once every 14 days
-      DONATE_IGNORE_SNOOZE_DAYS: 30,  // after tapping Ignore, stay quiet for 30 days
-      DONATED_SNOOZE_DAYS: 90         // after someone donates, stay quiet for 90 days
     };
+
+    const PASS_API_BASE = 'https://deskall-api.deskall-gh.workers.dev';
 
     /* Default values for Settings. */
     const DEFAULT_SETTINGS = {
@@ -390,7 +378,11 @@
     /* Keys for saved values. */
     const KEY_STATE = 'state';                  // folders, files list, deadlines, checklist ticks, settings
     const KEY_UI = 'ui';                        // which folders were left open
-    const KEY_DONATE = 'donate';                // donate-banner timing
+    const KEY_SUPPORT_PASS_TOKEN = 'supportPassToken';
+    const KEY_SUPPORT_PASS_CODE = 'supportPassCode';
+    const KEY_SUPPORT_PASS_PUBKEY = 'supportPassPublicKey';
+    const KEY_LAST_SEEN_ONLINE = 'lastSeenOnline';
+    const KEY_SUPPORT_PASS_CLOCK_LOCKED = 'supportPassClockLocked';
     const KEY_LAST_BACKUP = 'lastBackupAt';          // when the last backup was exported (ms)
     const KEY_BACKUP_SNOOZE = 'backupSnoozeUntil';  // backup reminder stays quiet until then (ms)
     const KEY_NOTE = 'note';                    // the Quick note widget text
@@ -400,7 +392,7 @@
 
     /* Legacy localStorage keys used during migration. */
     const LEGACY_KEYS = {
-      state: 'studydesk.v1', ui: 'studydesk.ui', donate: 'studydesk.donate',
+      state: 'studydesk.v1', ui: 'studydesk.ui',
       note: 'studydesk.note', installDismissed: 'studydesk.installDismissed'
     };
 
@@ -615,7 +607,7 @@
         }
       }
       /* Copy other legacy values that are not saved yet. */
-      const pairs = [[LEGACY_KEYS.ui, KEY_UI, true], [LEGACY_KEYS.donate, KEY_DONATE, true], [LEGACY_KEYS.note, KEY_NOTE, false], [LEGACY_KEYS.installDismissed, KEY_INSTALL, 'num']];
+      const pairs = [[LEGACY_KEYS.ui, KEY_UI, true], [LEGACY_KEYS.note, KEY_NOTE, false], [LEGACY_KEYS.installDismissed, KEY_INSTALL, 'num']];
       for (let i = 0; i < pairs.length; i++) {
         let v = null;
         try { v = localStorage.getItem(pairs[i][0]); } catch (e) { v = null; }
@@ -851,9 +843,9 @@
       $('addDeadlineBtn').innerHTML = icon('plus') + '<span>Add deadline</span>';
       $('installBtn').innerHTML = icon('download') + '<span>Install app</span>';
       $('installBtn').hidden = appIsInstalled();
-      $('donateBtn').innerHTML = icon('heart') + '<span class="btn-label">Donate</span>';
-      $('donateBtn').setAttribute('aria-label', 'Donate to support StudyDesk');
-      $('donateBtn').hidden = !APP_INFO.DONATE_ENABLED;
+      $('supportPassBtn').innerHTML = icon('check') + '<span>Support Pass</span>';
+      $('supportPassBtn').setAttribute('aria-label', 'Open Support Pass plans and restore form');
+      $('supporterBadge').hidden = !isPassActive();
       $('storageNote').textContent = storageWorks ? 'Saved on this device only.' : 'Saving is blocked in this browser. Your data lasts until you close the page.';
     }
 
@@ -1702,8 +1694,10 @@
         case 'toggle-folder': ui.folderId = id; if (childFolders(id).length) toggleExpanded(id); renderFiles(); break;
         case 'view-more': ui.more.add(id); renderFiles(); break;
         case 'view-less': ui.more.delete(id); renderFiles(); break;
-        case 'open-donate': openDonateDialog(); break;
-        case 'donate-ignore': ignoreDonateBanner(); break;
+        case 'open-support-pass': openSupportPassDialog(); break;
+        case 'support-tab': renderSupportPassForm(el.dataset.tab); break;
+        case 'pass-checkout': beginPassCheckout(el.dataset.plan); break;
+        case 'copy-pass-code': copySupportPassCode(); break;
         case 'goto-widgets':
           ui.settingsTab = 'settings';
           showView('settings');
@@ -1836,7 +1830,7 @@
       APP_SETTINGS.WEEK_STARTS_ON_MONDAY = st.weekStartsMonday;
       APP_SETTINGS.DEFAULT_DUE_TIME = st.defaultTime;
       APP_SETTINGS.EXTRA_WEEKLY_TASKS = st.extraTasks;
-      if (st.theme === 'system') document.documentElement.removeAttribute('data-theme');
+      if (st.theme === 'system' || !isPassActive()) document.documentElement.removeAttribute('data-theme');
       else document.documentElement.setAttribute('data-theme', st.theme);
     }
 
@@ -1845,7 +1839,15 @@
       const st = state.settings;
       switch (key) {
         case 'name': st.name = String(val).trim().slice(0, 40); st.askedName = true; break;
-        case 'theme': st.theme = ['light', 'dark', 'system'].indexOf(val) > -1 ? val : 'system'; break;
+        case 'theme':
+          if (val !== 'system' && !isPassActive()) {
+            const themeSelect = document.querySelector('[data-setting="theme"]');
+            if (themeSelect) themeSelect.value = 'system';
+            openSupportPassDialog();
+            return;
+          }
+          st.theme = ['light', 'dark', 'system'].indexOf(val) > -1 ? val : 'system';
+          break;
         case 'urgentDays':
           st.urgentDays = Number(val);
           if (st.soonDays < st.urgentDays) st.soonDays = st.urgentDays;   // keep "soon" at least as long as "urgent"
@@ -2129,7 +2131,11 @@
 
       h += '<div class="card"><div class="card-head"><h2>Appearance</h2></div>' +
         setRow('Theme', 'Choose light, dark, or follow your device.',
-          '<select data-setting="theme" aria-label="Theme">' + optionsHTML([['system', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']], st.theme) + '</select>') +
+          '<select data-setting="theme" aria-label="Theme">' + optionsHTML([
+            ['system', 'Match my device'],
+            ['light', 'Light' + (isPassActive() ? '' : ' (Support Pass)')],
+            ['dark', 'Dark' + (isPassActive() ? '' : ' (Support Pass)')]
+          ], isPassActive() ? st.theme : 'system') + '</select>') +
         '</div>';
 
       h += '<div class="card" id="gradingScaleCard"><div class="card-head"><h2>Grading scale</h2><div class="head-actions">' +
@@ -2169,8 +2175,8 @@
       h += '<div class="card"><div class="card-head"><h2>App</h2></div>' +
         setRow('Install on your device', appIsInstalled() ? 'StudyDesk is installed and running as an app.' : 'Open StudyDesk full screen from your home screen, like any other app.',
           appIsInstalled() ? '<span class="badge type-project">Installed</span>' : '<button class="btn btn-ghost btn-small" data-action="install-app">' + icon('download') + '<span>Install app</span></button>') +
-        (APP_INFO.DONATE_ENABLED ? setRow('Support StudyDesk', 'Free for students. Donations help keep it going and growing.',
-          '<button class="btn btn-ghost btn-small" data-action="open-donate">' + icon('heart') + '<span>Donate</span></button>') : '') +
+        setRow('Support Pass', 'Unlock extra themes and Supporter benefits.',
+          '<button class="btn btn-ghost btn-small" data-action="open-support-pass">' + icon('check') + '<span>' + (isPassActive() ? 'Manage Support Pass' : 'View plans') + '</span></button>') +
         '</div>';
 
       h += '<div class="card"><div class="card-head"><h2>Your data</h2></div>' +
@@ -2223,7 +2229,7 @@
         ? 'email <a href="mailto:' + esc(APP_INFO.CONTACT_EMAIL) + '">' + esc(APP_INFO.CONTACT_EMAIL) + '</a> or use the Feedback tab'
         : 'use the Feedback tab';
       return '<div class="settings-wrap"><div class="card prose"><div class="card-head"><h2>Privacy policy</h2><span class="hint">Updated ' + esc(APP_INFO.PRIVACY_UPDATED) + '</span></div>' +
-        '<p class="lead">' + esc(APP_INFO.NAME) + ' stores your course data and files on this device. Umami receives website usage, performance and error metrics. Feedback and donation details are sent only when you choose to submit them.</p>' +
+        '<p class="lead">' + esc(APP_INFO.NAME) + ' stores your course data and files on this device. Umami receives website usage, performance and error metrics. Feedback and Support Pass details are sent only when you choose to submit them.</p>' +
 
         '<h3>What the app stores</h3>' +
         '<p>Your course folders, the files you add, your deadlines, your weekly checklist ticks and your settings. All of it is saved in your browser\u2019s private storage (IndexedDB) on this device. Files you add never leave your device.</p>' +
@@ -2237,8 +2243,8 @@
         '<h3>Feedback form</h3>' +
         '<p>If you send feedback, what you type (and your email, if you give one) is submitted through Tally, a third-party form service, and reaches the app owner. Tally handles it under its own privacy policy. Please don\u2019t include anything you wouldn\u2019t want to share.</p>' +
 
-        '<h3>Donations</h3>' +
-        '<p>Donating is optional. If you choose to donate, the form asks for your name, email, an amount and an optional message. If a donor-information endpoint is configured, these details are sent to that endpoint; otherwise, they are not sent by ' + esc(APP_INFO.NAME) + '. The payment happens on the provider\u2019s own page. ' + esc(APP_INFO.NAME) + ' never sees your card or mobile money details.</p>' +
+        '<h3>Support Pass</h3>' +
+        '<p>If you purchase or restore a Support Pass, your email address and payment reference are sent to the Support Pass service. The service stores and processes pass emails, payment references and expiry dates to issue, restore and validate passes. Your pass token, Pass Code, cached public key and last-online timestamp are stored in IndexedDB on this device. Payment details are handled by the payment provider; ' + esc(APP_INFO.NAME) + ' never sees your card or mobile money details.</p>' +
 
         '<h3>Installing and offline use</h3>' +
         '<p>If you install the app, your browser keeps a copy of the app\u2019s own files on your device so it can open quickly and work offline. This copy contains no personal information.</p>' +
@@ -2553,175 +2559,345 @@
     $('welcomeDialog').addEventListener('cancel', function (e) { e.preventDefault(); });
 
 
-    /* L5. Donations */
+    /* Support Pass: local verification and Worker API requests. */
+    const supportPassRuntime = { payload: null, verified: false, clockLocked: false, wasActive: false, refreshing: false, tab: 'plans' };
 
-    /* Reads the small record of donate-banner timing (kept on this device). */
-    function donateState() {
-      return kvGet(KEY_DONATE, {}) || {};
+    function passApiUrl(path) {
+      const base = String(PASS_API_BASE || '').trim().replace(/\/+$/, '');
+      if (!base || base === 'YOUR_WORKER_URL') throw new Error('Support Pass is not connected yet.');
+      let url;
+      try { url = new URL(base); } catch (e) { throw new Error('The Support Pass service URL is invalid.'); }
+      if (url.protocol !== 'https:') throw new Error('The Support Pass service must use HTTPS.');
+      return url.href.replace(/\/+$/, '') + '/' + path;
     }
 
-    /* Saves that record. */
-    function saveDonateState(d) {
-      kvSet(KEY_DONATE, d);
+    async function passApiRequest(path, body, method) {
+      const options = {
+        method: method || 'POST',
+        headers: { 'Accept': 'application/json' }
+      };
+      if (body !== undefined) {
+        options.headers['Content-Type'] = 'application/json';
+        options.body = JSON.stringify(body);
+      }
+      const response = await fetch(passApiUrl(path), options);
+      let result;
+      try { result = await response.json(); } catch (e) { throw new Error('The Support Pass service returned an unreadable response.'); }
+      if (!response.ok) {
+        const message = result && typeof result.error === 'string' ? result.error : 'Support Pass request failed (' + response.status + ').';
+        throw new Error(message);
+      }
+      return result;
     }
 
-    /* Counts how many times the app has been opened (the banner waits a few opens). */
-    function countAppOpen() {
-      const d = donateState();
-      d.opens = (d.opens || 0) + 1;
-      saveDonateState(d);
+    function isPassActive() {
+      const lastSeen = Number(kvGet(KEY_LAST_SEEN_ONLINE, 0)) || 0;
+      if (lastSeen && Date.now() < lastSeen && !supportPassRuntime.clockLocked) {
+        supportPassRuntime.clockLocked = true;
+        kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, true);
+      }
+      const expiry = supportPassRuntime.payload && Number(supportPassRuntime.payload.exp);
+      return supportPassRuntime.verified && !supportPassRuntime.clockLocked &&
+        Number.isFinite(expiry) && Date.now() / 1000 < expiry;
     }
 
-    /* Stops the banner from appearing for a number of days. */
-    function snoozeDonate(days) {
-      const d = donateState();
-      d.snoozeUntil = Date.now() + days * 86400000;
-      saveDonateState(d);
+    function decodeBase64Url(value) {
+      const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+      const binary = atob(normalized + new Array((4 - normalized.length % 4) % 4 + 1).join('='));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes;
     }
 
-    /* Decides whether it is time to show the "Donate or Ignore" banner. */
-    function scheduleDonateBanner() {
-      if (!APP_INFO.DONATE_ENABLED) return;
-      const d = donateState();
-      if ((d.opens || 0) < APP_INFO.DONATE_FIRST_AFTER_OPENS) return;
-      if (Date.now() < (d.snoozeUntil || 0)) return;
-      setTimeout(function () { showDonateBanner(false); }, 8000);   // a few seconds after opening, never instantly
+    async function cachedPassPublicKey(refresh) {
+      if (refresh && navigator.onLine && PASS_API_BASE !== 'YOUR_WORKER_URL') {
+        try {
+          const response = await fetch(passApiUrl('pubkey'), { headers: { 'Accept': 'application/json' } });
+          if (!response.ok) throw new Error('Public key request failed (' + response.status + ').');
+          const result = await response.json();
+          const key = result.publicKey || result.jwk || result;
+          if (!key || key.kty !== 'EC' || key.crv !== 'P-256' || !key.x || !key.y) {
+            throw new Error('The Support Pass public key is invalid.');
+          }
+          await kvSet(KEY_SUPPORT_PASS_PUBKEY, key);
+          return key;
+        } catch (e) {
+          const cached = kvGet(KEY_SUPPORT_PASS_PUBKEY, null);
+          if (cached) return cached;
+          throw e;
+        }
+      }
+      return kvGet(KEY_SUPPORT_PASS_PUBKEY, null);
     }
 
-    /* Slides the banner up. It never blocks the app and can always be ignored. */
-    function showDonateBanner(retried) {
-      if (!APP_INFO.DONATE_ENABLED) return;
-      if (document.querySelector('dialog[open]') || !$('backupBanner').hidden) {   // don't interrupt a pop-up or the backup banner; try once more later
-        if (!retried) setTimeout(function () { showDonateBanner(true); }, 20000);
+    async function verifyPassToken(token, refreshKey) {
+      if (typeof token !== 'string') return null;
+      const parts = token.split('.');
+      if (parts.length !== 3) return null;
+      let payload;
+      try { payload = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1]))); } catch (e) { return null; }
+      if (!payload || !Number.isFinite(Number(payload.exp))) return null;
+      let jwk;
+      try { jwk = await cachedPassPublicKey(refreshKey); } catch (e) { return null; }
+      if (!jwk || !window.crypto || !window.crypto.subtle) return null;
+      try {
+        const key = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+        const valid = await crypto.subtle.verify(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          key,
+          decodeBase64Url(parts[2]),
+          new TextEncoder().encode(parts[0] + '.' + parts[1])
+        );
+        return valid ? payload : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    async function saveVerifiedPass(token, code) {
+      const payload = await verifyPassToken(token, true);
+      if (!payload || Number(payload.exp) <= Date.now() / 1000) return false;
+      if (code && !(await kvSet(KEY_SUPPORT_PASS_CODE, String(code)))) return false;
+      if (!(await kvSet(KEY_SUPPORT_PASS_TOKEN, token))) return false;
+      supportPassRuntime.payload = payload;
+      supportPassRuntime.verified = true;
+      supportPassRuntime.wasActive = isPassActive();
+      applySettings();
+      renderAll();
+      return true;
+    }
+
+    async function refreshSupportPass() {
+      if (!navigator.onLine || supportPassRuntime.refreshing || !supportPassRuntime.payload ||
+          !Number.isFinite(Number(supportPassRuntime.payload.refresh_by)) ||
+          Date.now() / 1000 <= Number(supportPassRuntime.payload.refresh_by)) return;
+      const token = kvGet(KEY_SUPPORT_PASS_TOKEN, '');
+      if (!token) return;
+      supportPassRuntime.refreshing = true;
+      try {
+        const result = await passApiRequest('status', { token: token });
+        if (result.token) await saveVerifiedPass(result.token);
+      } catch (e) {
+        // Keep the locally verified token active if the refresh service is unavailable.
+      } finally {
+        supportPassRuntime.refreshing = false;
+      }
+    }
+
+    async function initializeSupportPass() {
+      const previousOnline = Number(kvGet(KEY_LAST_SEEN_ONLINE, 0)) || 0;
+      const now = Date.now();
+      supportPassRuntime.clockLocked = !!kvGet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
+      if (previousOnline && now < previousOnline && !navigator.onLine) {
+        supportPassRuntime.clockLocked = true;
+        await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, true);
+      }
+      if (navigator.onLine) {
+        supportPassRuntime.clockLocked = false;
+        await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
+        await kvSet(KEY_LAST_SEEN_ONLINE, now);
+        try { await cachedPassPublicKey(true); } catch (e) { /* Keep the app available when the service is unreachable. */ }
+      }
+      const token = kvGet(KEY_SUPPORT_PASS_TOKEN, '');
+      if (token) {
+        const payload = await verifyPassToken(token, navigator.onLine);
+        if (payload) {
+          supportPassRuntime.payload = payload;
+          supportPassRuntime.verified = true;
+          supportPassRuntime.wasActive = isPassActive();
+          await refreshSupportPass();
+        }
+      }
+      renderAll();
+    }
+
+    async function passOnlineAgain() {
+      supportPassRuntime.clockLocked = false;
+      await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
+      await kvSet(KEY_LAST_SEEN_ONLINE, Date.now());
+      const token = kvGet(KEY_SUPPORT_PASS_TOKEN, '');
+      if (token) {
+        const payload = await verifyPassToken(token, true);
+        supportPassRuntime.payload = payload;
+        supportPassRuntime.verified = !!payload;
+        supportPassRuntime.wasActive = isPassActive();
+        await refreshSupportPass();
+      }
+      applySettings();
+      renderAll();
+    }
+
+    function monitorSupportPass() {
+      const now = Date.now();
+      const lastSeen = Number(kvGet(KEY_LAST_SEEN_ONLINE, 0)) || 0;
+      const clockMovedBack = lastSeen && now < lastSeen;
+      if (clockMovedBack && !supportPassRuntime.clockLocked) {
+        supportPassRuntime.clockLocked = true;
+        kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, true);
+      }
+      if (navigator.onLine && !supportPassRuntime.clockLocked) kvSet(KEY_LAST_SEEN_ONLINE, now);
+      if (navigator.onLine) refreshSupportPass();
+      const active = isPassActive();
+      if (active !== supportPassRuntime.wasActive) {
+        supportPassRuntime.wasActive = active;
+        applySettings();
+        renderAll();
+      }
+    }
+
+    window.addEventListener('online', function () {
+      passOnlineAgain().catch(function (e) { console.warn('Support Pass could not be revalidated', e); });
+    });
+
+    /* Opens the plans and restore forms in the Support Pass dialog. */
+    function openSupportPassDialog(tab) {
+      renderSupportPassForm(tab || 'plans');
+      if (!$('supportPassDialog').open) $('supportPassDialog').showModal();
+    }
+
+    function renderSupportPassForm(tab, error) {
+      supportPassRuntime.tab = tab === 'restore' ? 'restore' : 'plans';
+      const restore = supportPassRuntime.tab === 'restore';
+      const active = isPassActive();
+      const passCode = String(kvGet(KEY_SUPPORT_PASS_CODE, '') || '');
+      const expiresAt = supportPassRuntime.payload && Number(supportPassRuntime.payload.exp);
+      const passSummary = active ?
+        '<div class="pass-details"><div><strong>Pass Code</strong><p>' + (passCode ? esc(passCode) : 'Not saved on this device') + '</p>' +
+        (passCode ? '<button type="button" class="btn btn-ghost btn-small" data-action="copy-pass-code">Copy</button>' : '') + '</div>' +
+        '<div><strong>Expiration Date</strong><p>' + (Number.isFinite(expiresAt) ? esc(new Date(expiresAt * 1000).toLocaleDateString()) : 'Unknown') + '</p></div></div>' : '';
+      $('supportPassBody').innerHTML =
+        '<div class="dlg">' +
+        '<div class="install-hero"><span class="fold-tile big" style="--c:#2f6fed">' + icon('check') + '</span><h2 id="supportPassTitle">' + (active ? 'Manage Support Pass' : 'Support Pass') + '</h2></div>' +
+        passSummary +
+        '<p style="color:var(--text-muted)">Unlock extra themes and Supporter benefits with a time-limited pass.</p>' +
+        '<div class="tabs" role="tablist" aria-label="Support Pass options">' +
+        '<button type="button" class="tab" role="tab" aria-selected="' + (!restore) + '" data-action="support-tab" data-tab="plans">Get a pass</button>' +
+        '<button type="button" class="tab" role="tab" aria-selected="' + restore + '" data-action="support-tab" data-tab="restore">Restore Pass</button></div>' +
+        (restore ?
+          '<form id="passRestoreForm" novalidate>' +
+          '<label class="field"><span>Email</span><input type="email" id="passRestoreEmail" maxlength="100" autocomplete="email" required></label>' +
+          '<label class="field"><span>Pass Code</span><input type="text" id="passRestoreCode" maxlength="11" autocomplete="off" placeholder="XXXXX-XXXXX" required></label>' +
+          '<p class="error-text" id="supportPassError" role="alert">' + esc(error || '') + '</p>' +
+          '<div class="dlg-actions"><button type="button" class="btn btn-ghost" data-action="close-dialog">Cancel</button><button type="submit" class="btn">Restore Pass</button></div></form>' :
+          '<label class="field"><span>Email</span><input type="email" id="passEmail" maxlength="100" autocomplete="email" required></label>' +
+          '<p class="error-text" id="supportPassError" role="alert">' + esc(error || '') + '</p>' +
+          '<div class="field"><span>Choose your plan</span><div class="pass-plans">' +
+          '<button type="button" class="btn btn-ghost" data-action="pass-checkout" data-plan="30d">30-Day Pass (GHS 10)</button>' +
+          '<button type="button" class="btn btn-ghost" data-action="pass-checkout" data-plan="90d">90-Day Semester Pass (GHS 15)</button></div></div>' +
+          '<p class="small-print">Payment is completed securely on the payment provider\u2019s page.</p>' +
+          '<div class="dlg-actions"><button type="button" class="btn btn-ghost" data-action="close-dialog">Close</button></div>') +
+        '</div>';
+    }
+
+    function showPassCode(code, plan, expiresAt) {
+      $('supportPassBody').innerHTML =
+        '<div class="dlg"><div class="install-hero"><span class="fold-tile big" style="--c:#2f6fed">' + icon('check') + '</span><h2 id="supportPassTitle">Your Support Pass is ready</h2></div>' +
+        '<p style="color:var(--text-muted)">Save this one-time Pass Code now. Take a screenshot or write it down somewhere safe; it will not be shown again.</p>' +
+        '<p class="pass-code" aria-label="Pass Code">' + esc(code) + '</p>' +
+        '<p class="small-print">' + (plan ? 'Plan: ' + esc(plan) + '. ' : '') + (expiresAt ? 'Expires: ' + esc(expiresAt) + '.' : '') + '</p>' +
+        '<div class="dlg-actions"><button type="button" class="btn" data-action="close-dialog">I saved my code</button></div></div>';
+      if (!$('supportPassDialog').open) $('supportPassDialog').showModal();
+    }
+
+    async function beginPassCheckout(plan) {
+      const emailInput = $('passEmail');
+      const error = $('supportPassError');
+      if (!emailInput || !error) return;
+      const email = emailInput.value.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        error.textContent = 'Please enter a valid email address.';
+        emailInput.focus();
         return;
       }
-      const b = $('donateBanner');
-      b.innerHTML = '<span class="fold-tile" style="--c:#d6336c">' + icon('heart') + '</span>' +
-        '<div class="db-text"><strong>' + esc(APP_INFO.NAME) + ' is free for students</strong>' +
-        '<span>If it\u2019s helping you, a small donation keeps it going. No pressure at all.</span>' +
-        '<div class="db-actions"><button class="btn btn-small" data-action="open-donate">Donate</button>' +
-        '<button class="btn btn-ghost btn-small" data-action="donate-ignore">Ignore</button></div></div>';
-      b.hidden = false;
-      const d = donateState();
-      d.lastShown = Date.now();
-      d.snoozeUntil = Date.now() + APP_INFO.DONATE_REMIND_EVERY_DAYS * 86400000;   // won't come back soon, even if not tapped
-      saveDonateState(d);
-    }
-
-    /* Hides the banner. */
-    function hideDonateBanner() { $('donateBanner').hidden = true; }
-
-    /* "Ignore": hides the banner and stays quiet for a while. */
-    function ignoreDonateBanner() {
-      hideDonateBanner();
-      snoozeDonate(APP_INFO.DONATE_IGNORE_SNOOZE_DAYS);
-    }
-
-    /* Opens the donate form pop-up (from the top bar, Settings, or the banner). */
-    function openDonateDialog() {
-      if (!APP_INFO.DONATE_ENABLED) return;
-      hideDonateBanner();
-      renderDonateForm();
-      if (!$('donateDialog').open) $('donateDialog').showModal();
-    }
-
-    /* Draws the small donate form: name, email, amount, optional message. */
-    function renderDonateForm() {
-      const amounts = APP_INFO.DONATE_AMOUNTS;
-      const def = amounts.length > 1 ? amounts[1] : amounts[0];
-      $('donateBody').innerHTML =
-        '<form class="dlg" id="donateForm" novalidate>' +
-        '<div class="install-hero"><span class="fold-tile big" style="--c:#d6336c">' + icon('heart') + '</span><h2 id="donateTitle">Support ' + esc(APP_INFO.NAME) + '</h2></div>' +
-        '<p style="color:var(--text-muted)">' + esc(APP_INFO.NAME) + ' is free for students. A small donation helps keep it running and improving. There is no pressure at all.</p>' +
-        '<label class="field"><span>Your name</span><input type="text" id="donName" maxlength="60" autocomplete="name" value="' + esc(state.settings.name || '') + '"></label>' +
-        '<label class="field"><span>Email</span><input type="email" id="donEmail" maxlength="100" autocomplete="email" placeholder="So we can say thank you"></label>' +
-        '<div class="field"><span>Amount (' + esc(APP_INFO.DONATE_CURRENCY) + ')</span><div class="amounts">' +
-        amounts.map(function (a) {
-          return '<label><input type="radio" name="donAmt" value="' + a + '"' + (a === def ? ' checked' : '') + '><span class="amt">' + a + '</span></label>';
-        }).join('') + '</div>' +
-        '<input type="number" id="donCustom" min="1" step="any" inputmode="decimal" placeholder="Or type another amount" style="margin-top:8px"></div>' +
-        '<label class="field"><span>Message (optional)</span><input type="text" id="donMsg" maxlength="200" placeholder="Anything you\u2019d like to tell us"></label>' +
-        '<p class="small-print">We only use these details to thank you. The payment happens on the payment provider\u2019s own page.</p>' +
-        '<p class="error-text" id="donError" role="alert"></p>' +
-        '<div class="dlg-actions"><button type="button" class="btn btn-ghost" data-action="close-dialog">Maybe later</button>' +
-        '<button type="submit" class="btn">' + icon('heart') + '<span>Donate</span></button></div></form>';
-    }
-
-    /* Typing your own amount un-selects the quick amounts, and the other way round. */
-    document.addEventListener('input', function (e) {
-      if (e.target.id === 'donCustom' && e.target.value) {
-        document.querySelectorAll('input[name="donAmt"]').forEach(function (r) { r.checked = false; });
+      if (plan !== '30d' && plan !== '90d') return;
+      try {
+        error.textContent = '';
+        const result = await passApiRequest('checkout', { email: email, plan: plan, user_id: '' });
+        const authorization = new URL(result.authorization_url);
+        if (authorization.protocol !== 'https:') throw new Error('The payment link is invalid.');
+        window.location.assign(authorization.href);
+      } catch (e) {
+        error.textContent = e.message || 'Could not start checkout. Please try again.';
       }
-    });
-    document.addEventListener('change', function (e) {
-      if (e.target.name === 'donAmt') { const c = $('donCustom'); if (c) c.value = ''; }
-    });
-
-    /* Builds the final payment link (adds the amount if you set DONATE_AMOUNT_PARAM). */
-    function buildDonateUrl(amount) {
-      let url = String(APP_INFO.DONATE_URL || '').trim();
-      if (!/^https:\/\//i.test(url)) return '';
-      if (APP_INFO.DONATE_AMOUNT_PARAM) {
-        const value = Number((amount * (APP_INFO.DONATE_AMOUNT_MULTIPLIER || 1)).toFixed(2));
-        url += (url.indexOf('?') > -1 ? '&' : '?') + encodeURIComponent(APP_INFO.DONATE_AMOUNT_PARAM) + '=' + encodeURIComponent(String(value));
-      }
-      return url;
     }
 
-    /* Checks the form, sends the donor's details to you, and opens the payment page. */
-    function submitDonation() {
-      const name = $('donName').value.trim();
-      const email = $('donEmail').value.trim();
-      const message = $('donMsg').value.trim();
-      const custom = $('donCustom').value.trim();
-      const picked = document.querySelector('input[name="donAmt"]:checked');
-      const amount = custom ? Number(custom) : (picked ? Number(picked.value) : 0);
-      const err = $('donError');
-
-      if (!name) { err.textContent = 'Please enter your name.'; $('donName').focus(); return; }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { err.textContent = 'Please enter a valid email so we can thank you.'; $('donEmail').focus(); return; }
-      if (!(amount > 0) || amount > 1000000) { err.textContent = 'Choose an amount, or type your own.'; return; }
-
-      const url = buildDonateUrl(amount);
-      if (!url) { renderDonateThanks({ notOpen: true }); return; }   // no payment link set up yet
-
-      /* 1. Send the details to you (if you set DONATE_INFO_ENDPOINT). */
-      if (/^https:\/\//i.test(APP_INFO.DONATE_INFO_ENDPOINT || '')) {
-        try {
-          fetch(APP_INFO.DONATE_INFO_ENDPOINT, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify({ name: name, email: email, amount: amount, currency: APP_INFO.DONATE_CURRENCY, message: message, app: APP_INFO.NAME + ' ' + APP_INFO.VERSION, date: new Date().toISOString() }),
-            keepalive: true
-          }).catch(function () { /* ignore: never block the donation */ });
-        } catch (e) { /* ignore */ }
+    async function restoreSupportPass(event) {
+      event.preventDefault();
+      const email = $('passRestoreEmail').value.trim();
+      const code = $('passRestoreCode').value.trim().toUpperCase();
+      const error = $('supportPassError');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        error.textContent = 'Please enter a valid email address.';
+        $('passRestoreEmail').focus();
+        return;
       }
-
-      /* 2. Open the payment page in a new tab, and stay quiet for a while. */
-      window.open(url, '_blank', 'noopener');
-      snoozeDonate(APP_INFO.DONATED_SNOOZE_DAYS);
-      renderDonateThanks({ name: name, url: url });
+      if (!/^[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(code)) {
+        error.textContent = 'Enter your Pass Code in the XXXXX-XXXXX format.';
+        $('passRestoreCode').focus();
+        return;
+      }
+      try {
+        error.textContent = '';
+        const result = await passApiRequest('restore', { email: email, code: code });
+        if (!result.token || !(await saveVerifiedPass(result.token, code))) throw new Error('The pass could not be verified or saved. Check your details and try again.');
+        renderSupportPassForm('plans');
+        $('supportPassBody').insertAdjacentHTML('afterbegin', '<p class="small-print" role="status">Your Support Pass has been restored on this device.</p>');
+      } catch (e) {
+        renderSupportPassForm('restore', e.message || 'Could not restore the pass. Check your details and try again.');
+      }
     }
 
-    /* Replaces the form with a thank-you message. */
-    function renderDonateThanks(o) {
-      const head = '<div class="install-hero"><span class="fold-tile big" style="--c:#d6336c">' + icon('heart') + '</span>';
-      let body;
-      if (o.notOpen) {
-        body = head + '<h2 id="donateTitle">Donations aren\u2019t open yet</h2></div>' +
-          '<p style="color:var(--text-muted)">Thank you for wanting to help. Please check back soon.</p>';
-      } else {
-        body = head + '<h2 id="donateTitle">Thank you, ' + esc(o.name) + '!</h2></div>' +
-          '<p style="color:var(--text-muted)">Your support means a lot. A payment page should have opened in a new tab. If it didn\u2019t, use the button below.</p>' +
-          '<p style="margin-top:12px"><a class="btn" href="' + esc(o.url) + '" target="_blank" rel="noopener">Open the payment page</a></p>' +
-          '<p class="small-print">We\u2019ll use your email only to say thank you.</p>';
+    async function claimReturnedPass(reference) {
+      try {
+        let result;
+        for (let attempt = 0; attempt <= 5; attempt++) {
+          result = await passApiRequest('status', { reference: reference });
+          if (!result.pending) break;
+          if (attempt < 5) await new Promise(function (resolve) { setTimeout(resolve, 3000); });
+        }
+        if (!result || result.pending || !result.token || !result.code) {
+          throw new Error('Your payment is still being confirmed. Use Restore Pass later if needed.');
+        }
+        if (!(await saveVerifiedPass(result.token, result.code))) throw new Error('The returned pass could not be verified or saved.');
+        const url = new URL(window.location.href);
+        url.searchParams.delete('pass');
+        url.searchParams.delete('ref');
+        history.replaceState(null, '', url.pathname + url.search + url.hash);
+        showPassCode(result.code, result.plan, result.expiresAt);
+      } catch (e) {
+        openSupportPassDialog();
+        const error = $('supportPassError');
+        if (error) error.textContent = e.message || 'Could not confirm your Support Pass. Please try again.';
       }
-      $('donateBody').innerHTML = '<div class="dlg">' + body + '<div class="dlg-actions"><button type="button" class="btn btn-ghost" data-action="close-dialog">Close</button></div></div>';
     }
 
-    /* Listens for the donate form being submitted. */
+    function handlePassReturnUrl() {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('pass') === 'done' && url.searchParams.get('ref')) {
+        claimReturnedPass(url.searchParams.get('ref'));
+      }
+    }
+
+    async function copySupportPassCode() {
+      const code = String(kvGet(KEY_SUPPORT_PASS_CODE, '') || '');
+      if (!code) {
+        toast('No Pass Code is saved on this device.');
+        return;
+      }
+      if (!navigator.clipboard || !navigator.clipboard.writeText) {
+        toast('Copying isn\u2019t supported in this browser.');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(code);
+        toast('Pass Code copied');
+      } catch (e) {
+        toast('Couldn\u2019t copy the Pass Code. Please try again.');
+      }
+    }
+
     document.addEventListener('submit', function (e) {
-      if (e.target.id === 'donateForm') { e.preventDefault(); submitDonation(); }
+      if (e.target.id === 'passRestoreForm') restoreSupportPass(e);
     });
 
 
@@ -3194,10 +3370,10 @@
       setTimeout(function () { showBackupBanner(false); }, 15000);
     }
 
-    /* Slides the banner up (never over a pop-up or the donate banner). */
+    /* Slides the backup reminder up without covering a pop-up. */
     function showBackupBanner(retried) {
       if (!backupReminderDue()) return;
-      if (document.querySelector('dialog[open]') || !$('donateBanner').hidden) {
+      if (document.querySelector('dialog[open]')) {
         if (!retried) setTimeout(function () { showBackupBanner(true); }, 20000);
         return;
       }
@@ -3237,7 +3413,6 @@
 
       setupPWA();
       loadUiPrefs();
-      countAppOpen();
       const saved = loadState();
       if (saved) {
         state = saved;
@@ -3250,10 +3425,12 @@
       showView('dashboard');
       maybeShowWelcome();
       maybeShowGradesAnnouncement();
-      scheduleDonateBanner();
       scheduleBackupBanner();
+      initializeSupportPass().catch(function (e) { console.warn('Support Pass could not be checked', e); });
+      handlePassReturnUrl();
       setInterval(tickClassCountdowns, 1000);   // live class countdowns
       setInterval(tickWidgets, 1000);   // Keep widgets updated.
+      setInterval(monitorSupportPass, 60000);
 
       /* Re-check alerts every minute so "Due in 2 days" stays correct overnight */
       setInterval(function () {

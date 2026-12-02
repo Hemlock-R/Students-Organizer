@@ -15,7 +15,7 @@
       img-src 'self' data: blob:;
       media-src 'self' blob:;
       font-src 'self' data:;
-      connect-src 'self' https://cloud.umami.is https://gateway.umami.is;
+      connect-src 'self' https://cloud.umami.is https://gateway.umami.is https://deskall-api.deskall-gh.workers.dev;
       frame-src 'self' blob: https://tally.so;
       worker-src 'self' blob: https://cdnjs.cloudflare.com;
       manifest-src 'self' blob:;
@@ -74,7 +74,8 @@ data-error="true"
         <div class="top-actions">
           <button class="btn btn-ghost btn-small" data-action="install-app" id="installBtn" hidden></button>
           <button class="bell" data-action="go-alerts" id="bellBtn" aria-label="Alerts"></button>
-          <button class="btn btn-ghost btn-donate" data-action="open-donate" id="donateBtn" hidden></button>
+          <span class="badge type-project" id="supporterBadge" hidden>Supporter</span>
+          <button class="btn btn-ghost btn-small btn-support-pass" data-action="open-support-pass" id="supportPassBtn">Support Pass</button>
           <button class="btn" data-action="add-deadline" id="addDeadlineBtn"></button>
         </div>
       </header>
@@ -315,14 +316,11 @@ data-error="true"
     </form>
   </dialog>
 
-  <!-- Donation banner and dialog -->
-  <div class="donate-banner" id="donateBanner" role="region" aria-label="Support StudyDesk" hidden></div>
-
   <!-- Backup reminder (L9) -->
-  <div class="donate-banner" id="backupBanner" role="region" aria-label="Backup reminder" hidden></div>
+  <div class="reminder-banner" id="backupBanner" role="region" aria-label="Backup reminder" hidden></div>
 
-  <dialog id="donateDialog" aria-labelledby="donateTitle">
-    <div id="donateBody"></div>
+  <dialog id="supportPassDialog" aria-labelledby="supportPassTitle">
+    <div id="supportPassBody"></div>
   </dialog>
 
   <!-- Alerts dialog -->
