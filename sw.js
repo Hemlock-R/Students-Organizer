@@ -1,9 +1,10 @@
 /* StudyDesk copyright 2026 RANSFORD VINDINOBA. all rights reserved */
 
 /* Optional offline cache. Bump CACHE_NAME to update it. */
-const CACHE_NAME = 'studydesk-v31';
+const CACHE_NAME = 'studydesk-v35';
 const APP_SHELL = ['./', './style.css', './script.js'];
 const APP_SHELL_URLS = APP_SHELL.map(function (path) { return new URL(path, self.location.href).href; });
+const API_ORIGIN = 'https://deskall-api.deskall-gh.workers.dev';
 
 /* Activate and cache the app page. */
 self.addEventListener('install', function (event) {
@@ -26,9 +27,10 @@ self.addEventListener('activate', function (event) {
 /* Prefer network; use cache offline. */
 self.addEventListener('fetch', function (event) {
   const req = event.request;
+  const requestUrl = new URL(req.url);
+  if (req.method !== 'GET' || requestUrl.origin === API_ORIGIN || requestUrl.origin !== self.location.origin) return;
   const isShellResource = APP_SHELL_URLS.indexOf(req.url) !== -1;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin ||
-      (!isShellResource && req.mode !== 'navigate')) return;
+  if (!isShellResource && req.mode !== 'navigate') return;
   event.respondWith(
     fetch(req)
       .then(function (res) {

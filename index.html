@@ -5,7 +5,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self';
       base-uri 'self';
@@ -140,6 +140,10 @@ data-error="true"
   <!-- Course grades -->
   <dialog id="gradesDialog" class="wide" aria-label="Course grades">
     <div id="gradesBody"></div>
+  </dialog>
+
+  <dialog id="gradeReportDialog" class="wide" aria-labelledby="gradeReportTitle">
+    <div id="gradeReportBody"></div>
   </dialog>
 
   <!-- New grades feature announcement -->

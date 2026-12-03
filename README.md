@@ -34,6 +34,10 @@ StudyDesk stores app settings, deadlines, folders, and uploaded files in the bro
 - Individual uploads can be up to 200 MB.
 - Backup exports include files up to 2 MB each. Larger files remain on the device and are not included in the backup.
 - Backup files are plain JSON; store them somewhere private.
+- Support Pass tokens, Pass Codes, and pass-related email fields are excluded from backups.
+- Imported backups are size-limited, validated, and ignore pass-related fields.
+
+The browser API `await window.hasPass()` verifies the stored pass locally (including while offline). `await window.passInfo()` returns `{ active, plan, expiresAt }`, with `expiresAt` as an ISO date string or `null`. Use `await window.requirePass('feature name')` to open the Support Pass screen when needed; it returns `false` when no active pass is available. Listen for changes with `window.addEventListener('passchange', event => { ... })`.
 
 ## Offline support
 

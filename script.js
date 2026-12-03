@@ -14,6 +14,9 @@
       MAX_FILE_BYTES: 200 * 1024 * 1024,
       // Maximum file size included in backups.
       MAX_BACKUP_FILE_BYTES: 2 * 1024 * 1024,
+      MAX_BACKUP_IMPORT_BYTES: 50 * 1024 * 1024,
+      MAX_BACKUP_STRING_LENGTH: 4096,
+      MAX_BACKUP_FILE_DATA_URL_LENGTH: 2800000,
       // Extra weekly checklist items.
       EXTRA_WEEKLY_TASKS: [
         'Check each syllabus for new deadlines',
@@ -51,12 +54,28 @@
     };
 
     const PASS_API_BASE = 'https://deskall-api.deskall-gh.workers.dev';
+    const SUPPORT_PASS_PUBLIC_JWK = Object.freeze({
+      kty: 'EC',
+      crv: 'P-256',
+      x: 'GqwGITlRCpOultyHTFr5lyj0Z6Ei0xDrS1V8McqxrCE',
+      y: 'uErJe3fHoa68xL5R00o5mPhC5LvhHRKAyhYP3pOAbvE',
+      ext: true
+    });
+    const CUSTOM_THEMES = [
+      { id: 'ocean', name: 'Ocean' },
+      { id: 'forest', name: 'Forest' },
+      { id: 'sunset', name: 'Sunset' },
+      { id: 'violet', name: 'Violet' },
+      { id: 'rose', name: 'Rose' },
+      { id: 'graphite', name: 'Graphite' }
+    ];
 
     /* Default values for Settings. */
     const DEFAULT_SETTINGS = {
       name: '',                                          // the student's name, used in the greeting
       askedName: false,                                  // true once the welcome question has been answered or skipped
       theme: 'system',                                   // 'system' | 'light' | 'dark'
+      customTheme: '',
       urgentDays: APP_SETTINGS.URGENT_DAYS,
       soonDays: APP_SETTINGS.SOON_DAYS,
       weekStartsMonday: APP_SETTINGS.WEEK_STARTS_ON_MONDAY,
@@ -354,9 +373,14 @@
         clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
         book: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5',
         chart: 'M3 3v18h18M8 16v-5M13 16V7M18 16V4',
-        share: 'M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13'
+        share: 'M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13',
+        lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4'
       };
       return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="' + (paths[name] || '') + '"/></svg>';
+    }
+
+    function passLockMarker() {
+      return '<span class="pass-lock" title="Requires a Support Pass">' + icon('lock') + '<span>Pass</span></span>';
     }
 
     /* Shows a short message at the bottom of the screen. */
@@ -380,8 +404,9 @@
     const KEY_UI = 'ui';                        // which folders were left open
     const KEY_SUPPORT_PASS_TOKEN = 'supportPassToken';
     const KEY_SUPPORT_PASS_CODE = 'supportPassCode';
-    const KEY_SUPPORT_PASS_PUBKEY = 'supportPassPublicKey';
     const KEY_LAST_SEEN_ONLINE = 'lastSeenOnline';
+    const KEY_SUPPORT_PASS_SERVER_TIME = 'supportPassServerTime';
+    const KEY_SUPPORT_PASS_SERVER_LOCAL_TIME = 'supportPassServerLocalTime';
     const KEY_SUPPORT_PASS_CLOCK_LOCKED = 'supportPassClockLocked';
     const KEY_LAST_BACKUP = 'lastBackupAt';          // when the last backup was exported (ms)
     const KEY_BACKUP_SNOOZE = 'backupSnoozeUntil';  // backup reminder stays quiet until then (ms)
@@ -461,12 +486,13 @@
     function kvDelete(key) {
       delete kvCache[key];
       return new Promise(function (resolve) {
-        if (!db) { resolve(); return; }
+        if (!db) { resolve(true); return; }
         try {
           const tx = db.transaction(STORE_KV, 'readwrite');
           tx.objectStore(STORE_KV).delete(key);
-          tx.oncomplete = tx.onerror = tx.onabort = function () { resolve(); };
-        } catch (e) { resolve(); }
+          tx.oncomplete = function () { resolve(true); };
+          tx.onerror = tx.onabort = function () { storageProblem(); resolve(false); };
+        } catch (e) { storageProblem(); resolve(false); }
       });
     }
 
@@ -655,7 +681,7 @@
           };
         });
       /* Remove invalid, missing, or cyclic parent references. */
-      const ids = {};
+      const ids = Object.create(null);
       folders.forEach(function (f) { ids[f.id] = f; });
       folders.forEach(function (f) { if (f.parentId && (!ids[f.parentId] || f.parentId === f.id)) f.parentId = ''; });
       folders.forEach(function (f) {
@@ -674,12 +700,15 @@
       st.checklist = (data.checklist && typeof data.checklist === 'object') ? data.checklist : {};
       const set = Object.assign({}, DEFAULT_SETTINGS, data.settings || {});
       if (['system', 'light', 'dark'].indexOf(set.theme) === -1) set.theme = 'system';
+      if (!CUSTOM_THEMES.some(function (theme) { return theme.id === set.customTheme; })) set.customTheme = '';
       set.name = typeof set.name === 'string' ? set.name.trim().slice(0, 40) : '';
       set.askedName = !!set.askedName;
       set.widgets = (Array.isArray(set.widgets) ? set.widgets : []).filter(function (id, i, arr) {
         return WIDGET_CATALOG.some(function (w) { return w.id === id; }) && arr.indexOf(id) === i;
       });
-      if (!Array.isArray(set.extraTasks)) set.extraTasks = DEFAULT_SETTINGS.extraTasks.slice();
+      set.extraTasks = (Array.isArray(set.extraTasks) ? set.extraTasks : DEFAULT_SETTINGS.extraTasks)
+        .filter(function (task) { return typeof task === 'string'; })
+        .slice(0, 10).map(function (task) { return task.trim().slice(0, 90); }).filter(Boolean);
       set.gradingScale = (Array.isArray(set.gradingScale) ? set.gradingScale : DEFAULT_SETTINGS.gradingScale).filter(function (row) {
         return row && typeof row.letter === 'string';
       }).map(function (row) {
@@ -773,7 +802,7 @@
           if (new Date(startTs).getDay() !== c.day || nowMs >= endTs) continue;   // not that weekday, or already over
           const room = roomText(c) ? ' \u2022 ' + roomText(c) : '';
           if (nowMs >= startTs) {
-            out.push({ id: 'cls:' + c.id + ':' + startTs + ':now', level: 'info', rank: 5000, title: classLabel(c), course: courseName(c.course), message: 'In session until ' + formatTime(c.end) + room, classId: c.id });
+            out.push({ id: 'cls:' + c.id + ':' + startTs + ':now', level: 'info', rank: 5000, title: classLabel(c), classTitle: String(c.title || '').trim(), course: courseName(c.course), message: 'In session until ' + formatTime(c.end) + room, classId: c.id });
             continue;
           }
           const left = startTs - nowMs;
@@ -783,7 +812,7 @@
             id: 'cls:' + c.id + ':' + startTs + ':' + (urgent ? 'danger' : 'warn'),
             level: urgent ? 'danger' : 'warn',
             rank: urgent ? -1 + left / 6e7 : left / 86400000,
-            title: classLabel(c), course: courseName(c.course),
+            title: classLabel(c), classTitle: String(c.title || '').trim(), course: courseName(c.course),
             message: (off === 0 ? 'Today' : 'Tomorrow') + ' at ' + formatTime(c.start) + room,
             countdownTo: startTs, classId: c.id
           });
@@ -845,7 +874,8 @@
       $('installBtn').hidden = appIsInstalled();
       $('supportPassBtn').innerHTML = icon('check') + '<span>Support Pass</span>';
       $('supportPassBtn').setAttribute('aria-label', 'Open Support Pass plans and restore form');
-      $('supporterBadge').hidden = !isPassActive();
+      $('supportPassBtn').title = 'Open Support Pass plans and restore form';
+      $('supporterBadge').hidden = !supportPassRuntime.active;
       $('storageNote').textContent = storageWorks ? 'Saved on this device only.' : 'Saving is blocked in this browser. Your data lasts until you close the page.';
     }
 
@@ -863,10 +893,16 @@
       if (!alerts.length) { area.innerHTML = ''; return; }
       const top = alerts[0];
       const more = alerts.length - 1;
-      area.innerHTML =
-        '<div class="banner banner-' + top.level + '" role="alert">' + icon('alert') +
+      const classHeading = top.classId ?
+        (top.classTitle && top.classTitle !== top.course ? esc(top.classTitle) + ' (' + esc(top.course) + ')' : esc(top.course)) : '';
+      const bannerText = top.classId ?
+        '<div class="banner-text banner-class-text"><strong>' + classHeading + '</strong><span>' + esc(top.message) + countdownHTML(top) + '</span>' +
+        (more > 0 ? '<small>' + more + ' more deadline' + (more > 1 ? 's' : '') + ' need attention</small>' : '') + '</div>' :
         '<div class="banner-text">' + esc(top.title) + ' (' + esc(top.course) + '): ' + esc(top.message) + countdownHTML(top) +
-        (more > 0 ? '<small>' + more + ' more deadline' + (more > 1 ? 's' : '') + ' need attention</small>' : '') + '</div>' +
+        (more > 0 ? '<small>' + more + ' more deadline' + (more > 1 ? 's' : '') + ' need attention</small>' : '') + '</div>';
+      area.innerHTML =
+        '<div class="banner banner-' + top.level + (top.classId ? ' banner-class' : '') + '" role="alert">' + icon('alert') +
+        bannerText +
         (top.classId ? '<button class="btn btn-small" data-action="nav" data-view="timetable">Timetable</button>' : '<button class="btn btn-small" data-action="view-deadline" data-id="' + esc(top.deadlineId) + '">View</button>') +
         '<button class="icon-btn" data-action="dismiss-banner" data-id="' + esc(top.id) + '" aria-label="Dismiss alert">' + icon('x') + '</button>' +
         '</div>';
@@ -883,6 +919,7 @@
       if (ui.view === 'calendar') renderCalendar();
       if (ui.view === 'timetable') renderTimetable();
       if (ui.view === 'settings') renderSettings();
+      updateGradeReportButton();
     }
 
 
@@ -1698,6 +1735,19 @@
         case 'support-tab': renderSupportPassForm(el.dataset.tab); break;
         case 'pass-checkout': beginPassCheckout(el.dataset.plan); break;
         case 'copy-pass-code': copySupportPassCode(); break;
+        case 'remove-support-pass': confirmRemoveSupportPass(); break;
+        case 'custom-theme':
+          (async function () {
+            const theme = el.dataset.theme;
+            if (!CUSTOM_THEMES.some(function (item) { return item.id === theme; })) return;
+            if (!(await window.requirePass('Custom themes'))) return;
+            state.settings.customTheme = theme;
+            saveState();
+            applySettings();
+            renderAll();
+            toast(CUSTOM_THEMES.find(function (item) { return item.id === theme; }).name + ' theme applied');
+          })();
+          break;
         case 'goto-widgets':
           ui.settingsTab = 'settings';
           showView('settings');
@@ -1723,6 +1773,8 @@
         case 'select-folder': expandPathTo(id); ui.folderId = id; renderFiles(); break;
         case 'delete-folder': deleteFolder(id); break;
         case 'open-grades': openGrades(id); break;
+        case 'download-grade-report': openGradeReport(); break;
+        case 'print-grade-report': window.print(); break;
         case 'add-grade-part': openGradePartModal(id); break;
         case 'edit-grade-part': openGradePartModal(el.dataset.course, id); break;
         case 'grade-template':
@@ -1830,8 +1882,11 @@
       APP_SETTINGS.WEEK_STARTS_ON_MONDAY = st.weekStartsMonday;
       APP_SETTINGS.DEFAULT_DUE_TIME = st.defaultTime;
       APP_SETTINGS.EXTRA_WEEKLY_TASKS = st.extraTasks;
-      if (st.theme === 'system' || !isPassActive()) document.documentElement.removeAttribute('data-theme');
+      if (st.theme === 'system') document.documentElement.removeAttribute('data-theme');
       else document.documentElement.setAttribute('data-theme', st.theme);
+      const activeCustomTheme = supportPassRuntime.active && CUSTOM_THEMES.some(function (theme) { return theme.id === st.customTheme; });
+      if (activeCustomTheme) document.documentElement.setAttribute('data-accent', st.customTheme);
+      else document.documentElement.removeAttribute('data-accent');
     }
 
     /* Saves one changed setting, then refreshes the app. */
@@ -1840,12 +1895,6 @@
       switch (key) {
         case 'name': st.name = String(val).trim().slice(0, 40); st.askedName = true; break;
         case 'theme':
-          if (val !== 'system' && !isPassActive()) {
-            const themeSelect = document.querySelector('[data-setting="theme"]');
-            if (themeSelect) themeSelect.value = 'system';
-            openSupportPassDialog();
-            return;
-          }
           st.theme = ['light', 'dark', 'system'].indexOf(val) > -1 ? val : 'system';
           break;
         case 'urgentDays':
@@ -1953,10 +2002,12 @@
       const pct = standing.percentage === null ? null : Math.max(0, Math.min(100, standing.percentage));
       const grade = pct === null ? null : gradeForPercentage(pct);
       const unscored = course.gradeParts.filter(function (part) { return !scoredPart(part); });
+      const reportLocked = !supportPassRuntime.active;
 
       let html = '<div class="dlg grades-dlg" style="--c:' + course.color + '">' +
         '<div class="grades-head"><div><h2>' + esc(course.name) + ' Grades</h2><p class="hint">Check these weights against your course outline.</p></div>' +
-        '<button type="button" class="btn btn-ghost btn-small" data-action="close-dialog">Close</button></div>' +
+        '<div class="grades-head-actions"><button type="button" class="btn btn-ghost btn-small" data-action="download-grade-report" aria-label="Download grade report' + (reportLocked ? ', requires a Support Pass' : '') + '">' + icon('download') + '<span>Download grade report</span>' +
+        (reportLocked ? passLockMarker() : '') + '</button><button type="button" class="btn btn-ghost btn-small" data-action="close-dialog">Close</button></div></div>' +
         '<div class="grade-grid">' +
         '<div class="card"><div class="card-head"><h2>Current standing</h2>' + (grade ? '<span class="badge type-project">' + esc(grade.letter) + (grade.points !== null ? ' · ' + grade.points + ' pts' : '') + '</span>' : '') + '</div>' +
         '<div class="grade-standing">' + (pct === null ? '<strong>No marks entered</strong>' : '<strong>' + pct.toFixed(1) + '%</strong>' +
@@ -1994,6 +2045,57 @@
       html += '<p class="grade-result" id="gradeNeedResult" data-course="' + esc(course.id) + '"></p></div>' +
         '</div>';
       $('gradesBody').innerHTML = html;
+    }
+
+    function updateGradeReportButton() {
+      const button = document.querySelector('#gradesBody [data-action="download-grade-report"]');
+      if (!button) return;
+      const locked = !supportPassRuntime.active;
+      button.setAttribute('aria-label', 'Download grade report' + (locked ? ', requires a Support Pass' : ''));
+      const marker = button.querySelector('.pass-lock');
+      if (locked && !marker) button.insertAdjacentHTML('beforeend', passLockMarker());
+      if (!locked && marker) marker.remove();
+    }
+
+    async function openGradeReport() {
+      if (!(await window.requirePass('PDF grade report'))) return;
+      const gpa = semesterGPA();
+      const scale = sortedGradeScaleRows(false);
+      const courses = rootFolders();
+      const gpaCourseCount = gpa ? gpa.courseCount : 0;
+      const today = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+      const studentName = String(state.settings.name || '').trim();
+      const courseRows = courses.map(function (course) {
+        const standing = courseStanding(course);
+        const percentage = standing.percentage;
+        const grade = percentage === null ? null : gradeForPercentage(percentage);
+        const credits = course.credits === '' || course.credits === null || course.credits === undefined ?
+          'Not set' : (Number.isFinite(Number(course.credits)) ? String(Number(course.credits)) : 'Not set');
+        return '<tr><th scope="row">' + esc(course.name) + '</th><td>' + esc(credits) + '</td><td>' +
+          (percentage === null ? 'No scores' : esc(percentage.toFixed(1) + '%')) + '</td><td>' +
+          (grade && grade.letter ? esc(grade.letter) : '\u2014') + '</td><td>' +
+          (grade && Number.isFinite(grade.points) ? esc(Number(grade.points).toFixed(2)) : '\u2014') + '</td></tr>';
+      }).join('');
+      const scaleRows = scale.map(function (row) {
+        return '<tr><th scope="row">' + esc(row.letter) + '</th><td>' + esc(gradeRangeForRow(row, scale)) + '</td><td>' +
+          esc(Number(row.points).toFixed(2)) + '</td></tr>';
+      }).join('');
+      $('gradeReportBody').innerHTML =
+        '<div class="grade-report">' +
+        '<div class="grade-report-actions"><button type="button" class="btn btn-ghost btn-small" data-action="close-dialog">Close</button>' +
+        '<button type="button" class="btn btn-small" data-action="print-grade-report">' + icon('download') + '<span>Print / Save as PDF</span></button></div>' +
+        '<header class="grade-report-header"><h1 id="gradeReportTitle">Grade report</h1>' +
+        (studentName ? '<p class="grade-report-student">' + esc(studentName) + '</p>' : '') +
+        '<p>' + esc(today) + '</p></header>' +
+        '<section><h2>Courses</h2><table class="grade-report-table"><thead><tr><th scope="col">Course</th><th scope="col">Credits</th><th scope="col">Percentage</th><th scope="col">Letter grade</th><th scope="col">Grade points</th></tr></thead>' +
+        '<tbody>' + (courseRows || '<tr><td colspan="5">No courses yet.</td></tr>') + '</tbody></table>' +
+        '<p class="grade-report-note">Courses with no scored marks or 0/missing credits are excluded from GPA.</p></section>' +
+        '<section class="grade-report-gpa"><h2>Semester GPA</h2><strong>' + (gpa ? gpa.points.toFixed(2) : '\u2014') + '</strong>' +
+        '<p>Based on ' + gpaCourseCount + ' ' + (gpaCourseCount === 1 ? 'course' : 'courses') + '</p></section>' +
+        '<section><h2>Grading scale</h2><table class="grade-report-table grade-report-scale"><thead><tr><th scope="col">Letter grade</th><th scope="col">Percentage range</th><th scope="col">Grade points</th></tr></thead>' +
+        '<tbody>' + (scaleRows || '<tr><td colspan="3">No grading scale set.</td></tr>') + '</tbody></table></section>' +
+        '<footer class="grade-report-footer">Generated with StudyDesk. Figures are estimates: check your university&#39;s official records.</footer></div>';
+      if (!$('gradeReportDialog').open) $('gradeReportDialog').showModal();
     }
 
     function openGradePartModal(courseId, partId) {
@@ -2133,10 +2235,22 @@
         setRow('Theme', 'Choose light, dark, or follow your device.',
           '<select data-setting="theme" aria-label="Theme">' + optionsHTML([
             ['system', 'Match my device'],
-            ['light', 'Light' + (isPassActive() ? '' : ' (Support Pass)')],
-            ['dark', 'Dark' + (isPassActive() ? '' : ' (Support Pass)')]
-          ], isPassActive() ? st.theme : 'system') + '</select>') +
+            ['light', 'Light'],
+            ['dark', 'Dark']
+          ], st.theme) + '</select>') +
         '</div>';
+
+      const customThemeLocked = !supportPassRuntime.active;
+      h += '<div class="card custom-themes-card"><div class="card-head"><h2>Custom themes</h2>' +
+        (customThemeLocked ? passLockMarker() : '') + '</div>' +
+        '<p class="custom-themes-hint">Choose an accent color for the app. Your saved choice returns when your pass is active.</p>' +
+        '<div class="accent-swatches">' + CUSTOM_THEMES.map(function (theme) {
+          const selected = st.customTheme === theme.id;
+          const label = customThemeLocked ? theme.name + ' theme, requires a Support Pass' : 'Select ' + theme.name + ' theme';
+          return '<button type="button" class="accent-swatch' + (selected ? ' is-selected' : '') + '" data-action="custom-theme" data-theme="' + theme.id + '" data-accent-choice="' + theme.id + '" aria-label="' + esc(label) + '" aria-pressed="' + selected + '">' +
+            '<span class="accent-dot"></span><span class="accent-name">' + theme.name + '</span>' +
+            (customThemeLocked ? passLockMarker() : '') + '</button>';
+        }).join('') + '</div></div>';
 
       h += '<div class="card" id="gradingScaleCard"><div class="card-head"><h2>Grading scale</h2><div class="head-actions">' +
         '<button type="button" class="btn btn-ghost btn-small" data-action="reset-grade-scale">Reset to default</button>' +
@@ -2176,7 +2290,7 @@
         setRow('Install on your device', appIsInstalled() ? 'StudyDesk is installed and running as an app.' : 'Open StudyDesk full screen from your home screen, like any other app.',
           appIsInstalled() ? '<span class="badge type-project">Installed</span>' : '<button class="btn btn-ghost btn-small" data-action="install-app">' + icon('download') + '<span>Install app</span></button>') +
         setRow('Support Pass', 'Unlock extra themes and Supporter benefits.',
-          '<button class="btn btn-ghost btn-small" data-action="open-support-pass">' + icon('check') + '<span>' + (isPassActive() ? 'Manage Support Pass' : 'View plans') + '</span></button>') +
+          '<button class="btn btn-ghost btn-small" data-action="open-support-pass">' + icon('check') + '<span>' + (supportPassRuntime.active ? 'Manage Support Pass' : 'View plans') + '</span></button>') +
         '</div>';
 
       h += '<div class="card"><div class="card-head"><h2>Your data</h2></div>' +
@@ -2244,7 +2358,7 @@
         '<p>If you send feedback, what you type (and your email, if you give one) is submitted through Tally, a third-party form service, and reaches the app owner. Tally handles it under its own privacy policy. Please don\u2019t include anything you wouldn\u2019t want to share.</p>' +
 
         '<h3>Support Pass</h3>' +
-        '<p>If you purchase or restore a Support Pass, your email address and payment reference are sent to the Support Pass service. The service stores and processes pass emails, payment references and expiry dates to issue, restore and validate passes. Your pass token, Pass Code, cached public key and last-online timestamp are stored in IndexedDB on this device. Payment details are handled by the payment provider; ' + esc(APP_INFO.NAME) + ' never sees your card or mobile money details.</p>' +
+        '<p>If you purchase or restore a Support Pass, your email address and payment reference are sent to the Support Pass service. The service stores and processes pass emails, payment references and expiry dates to issue, restore and validate passes. Your pass token, Pass Code, and local clock-check metadata are stored in IndexedDB on this device. Payment details are handled by the payment provider; ' + esc(APP_INFO.NAME) + ' never sees your card or mobile money details.</p>' +
 
         '<h3>Installing and offline use</h3>' +
         '<p>If you install the app, your browser keeps a copy of the app\u2019s own files on your device so it can open quickly and work offline. This copy contains no personal information.</p>' +
@@ -2260,6 +2374,57 @@
     /* Saves your data to a .json backup file on the device.
        Small files (see MAX_BACKUP_FILE_BYTES in APP_SETTINGS) are packed inside it;
        bigger files stay on the device only. */
+    function isPassBackupKey(key) {
+      const normalized = key.toLowerCase().replace(/[-_\s]/g, '');
+      return normalized.indexOf('supportpass') !== -1 || normalized.indexOf('supporter') !== -1 ||
+        normalized.indexOf('premium') !== -1 || normalized.indexOf('email') !== -1 ||
+        normalized.indexOf('token') !== -1 || normalized.indexOf('code') !== -1 ||
+        normalized.indexOf('pass') === 0 || /^(?:is|has)?pass$/.test(normalized);
+    }
+
+    function sanitizeBackupValue(value, path, depth) {
+      depth = depth || 0;
+      if (depth > 30) throw new Error('The backup structure is too deeply nested.');
+      if (typeof value === 'string') {
+        const isFileData = /\.files\.\d+\.data$/.test(path);
+        const maxLength = isFileData ? APP_SETTINGS.MAX_BACKUP_FILE_DATA_URL_LENGTH : APP_SETTINGS.MAX_BACKUP_STRING_LENGTH;
+        if (isFileData && value.length > maxLength) throw new Error('A file in this backup is too large.');
+        return value.slice(0, maxLength);
+      }
+      if (Array.isArray(value)) {
+        if (value.length > 10000) throw new Error('The backup contains too many entries.');
+        return value.map(function (item, index) { return sanitizeBackupValue(item, path + '.' + index, depth + 1); });
+      }
+      if (!value || typeof value !== 'object') return value;
+      const safe = Object.create(null);
+      Object.keys(value).forEach(function (key) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+          throw new Error('The backup contains an unsafe property.');
+        }
+        if (key.length > 256) throw new Error('The backup contains an oversized property name.');
+        if (isPassBackupKey(key)) return;
+        safe[key] = sanitizeBackupValue(value[key], path + '.' + key, depth + 1);
+      });
+      return safe;
+    }
+
+    function isBackupDataShape(data) {
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+      const arrays = ['folders', 'files', 'deadlines', 'timetable'];
+      if (arrays.some(function (key) {
+        return data[key] !== undefined && (!Array.isArray(data[key]) ||
+          data[key].some(function (entry) { return !entry || typeof entry !== 'object' || Array.isArray(entry); }));
+      })) return false;
+      return (data.settings === undefined || (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings))) &&
+        (data.checklist === undefined || (data.checklist && typeof data.checklist === 'object' && !Array.isArray(data.checklist)));
+    }
+
+    function sanitizeBackupData(data) {
+      const safe = sanitizeBackupValue(data, 'data', 0);
+      if (!isBackupDataShape(safe)) throw new Error('That file is not a valid StudyDesk backup.');
+      return safe;
+    }
+
     async function exportBackup() {
       const files = [];
       for (let i = 0; i < state.files.length; i++) {
@@ -2270,7 +2435,7 @@
         }
         files.push(rec);
       }
-      const data = Object.assign({}, state, { files: files, note: kvGet(KEY_NOTE, '') });
+      const data = sanitizeBackupData(Object.assign({}, state, { files: files, note: kvGet(KEY_NOTE, '') }));
       const payload = { app: 'studydesk', version: APP_INFO.VERSION, exported: new Date().toISOString(), data: data };
       const url = URL.createObjectURL(new Blob([JSON.stringify(payload)], { type: 'application/json' }));
       const a = document.createElement('a');
@@ -2287,10 +2452,11 @@
 
     /* Restores a confirmed backup. */
     async function restoreBackup(incoming) {
+      incoming = sanitizeBackupData(incoming);
       releaseAllPreviews();
       await clearAllFileBlobs();
       const next = normalizeState(incoming);
-      const dataById = {};
+      const dataById = Object.create(null);
       (Array.isArray(incoming.files) ? incoming.files : []).forEach(function (f) {
         if (f && typeof f.data === 'string' && f.data.indexOf('data:') === 0) dataById[f.id] = f.data;
       });
@@ -2317,13 +2483,27 @@
       if (!file) return;
       const reader = new FileReader();
       reader.onload = function () {
-        let parsed = null;
-        try { parsed = JSON.parse(reader.result); } catch (err) { parsed = null; }
-        if (!parsed || parsed.app !== 'studydesk' || !parsed.data) { toast('That file isn\u2019t a StudyDesk backup.'); return; }
+        let parsed;
+        let safeData;
+        try {
+          parsed = sanitizeBackupValue(JSON.parse(reader.result), 'backup', 0);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.app !== 'studydesk') {
+            throw new Error('Invalid backup');
+          }
+          safeData = sanitizeBackupData(parsed.data);
+        } catch (err) {
+          toast('That file isn\u2019t a valid StudyDesk backup.');
+          return;
+        }
         askConfirm('Replace your data?', 'Everything currently in the app will be replaced by this backup (' + file.name + ').', 'Restore backup', function () {
-          restoreBackup(parsed.data);
+          restoreBackup(safeData).catch(function () { toast('Could not restore that backup.'); });
         });
       };
+      reader.onerror = function () { toast('Could not read that backup file.'); };
+      if (file.size > APP_SETTINGS.MAX_BACKUP_IMPORT_BYTES) {
+        toast('That backup file is too large to import.');
+        return;
+      }
       reader.readAsText(file);
     });
 
@@ -2560,7 +2740,7 @@
 
 
     /* Support Pass: local verification and Worker API requests. */
-    const supportPassRuntime = { payload: null, verified: false, clockLocked: false, wasActive: false, refreshing: false, tab: 'plans' };
+    const supportPassRuntime = { payload: null, verified: false, refreshRequired: false, refreshFailed: false, active: false, refreshing: false, tab: 'plans' };
 
     function passApiUrl(path) {
       const base = String(PASS_API_BASE || '').trim().replace(/\/+$/, '');
@@ -2581,6 +2761,16 @@
         options.body = JSON.stringify(body);
       }
       const response = await fetch(passApiUrl(path), options);
+      if (response.ok) {
+        const localNow = Date.now();
+        const serverDate = Date.parse(response.headers.get('Date') || '');
+        if (Number.isFinite(serverDate)) {
+          await kvSet(KEY_SUPPORT_PASS_SERVER_TIME, serverDate);
+          await kvSet(KEY_SUPPORT_PASS_SERVER_LOCAL_TIME, localNow);
+        }
+        const lastSeen = Number(kvGet(KEY_LAST_SEEN_ONLINE, 0)) || 0;
+        if (!lastSeen || localNow >= lastSeen) await kvSet(KEY_LAST_SEEN_ONLINE, localNow);
+      }
       let result;
       try { result = await response.json(); } catch (e) { throw new Error('The Support Pass service returned an unreadable response.'); }
       if (!response.ok) {
@@ -2590,16 +2780,87 @@
       return result;
     }
 
-    function isPassActive() {
-      const lastSeen = Number(kvGet(KEY_LAST_SEEN_ONLINE, 0)) || 0;
-      if (lastSeen && Date.now() < lastSeen && !supportPassRuntime.clockLocked) {
-        supportPassRuntime.clockLocked = true;
-        kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, true);
-      }
-      const expiry = supportPassRuntime.payload && Number(supportPassRuntime.payload.exp);
-      return supportPassRuntime.verified && !supportPassRuntime.clockLocked &&
-        Number.isFinite(expiry) && Date.now() / 1000 < expiry;
+    function passNowMilliseconds() {
+      const serverTime = Number(kvGet(KEY_SUPPORT_PASS_SERVER_TIME, 0)) || 0;
+      const serverLocalTime = Number(kvGet(KEY_SUPPORT_PASS_SERVER_LOCAL_TIME, 0)) || 0;
+      if (serverTime && serverLocalTime) return serverTime + Math.max(0, Date.now() - serverLocalTime);
+      return Date.now();
     }
+
+    function clockMovedBackwards() {
+      const lastSeen = Number(kvGet(KEY_LAST_SEEN_ONLINE, 0)) || 0;
+      if (!lastSeen || Date.now() >= lastSeen - 300000) return false;
+      supportPassRuntime.refreshRequired = true;
+      kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, true);
+      return true;
+    }
+
+    function setPassActive(active) {
+      if (supportPassRuntime.active === active) return;
+      supportPassRuntime.active = active;
+      applySettings();
+      renderAll();
+      if ($('supportPassDialog').open) renderSupportPassForm(supportPassRuntime.tab);
+      firePassChange();
+    }
+
+    function currentPassInfo() {
+      const payload = supportPassRuntime.payload;
+      const expiry = payload && Number(payload.exp);
+      const expiryDate = Number.isFinite(expiry) ? new Date(expiry * 1000) : null;
+      return {
+        active: supportPassRuntime.active,
+        plan: payload && payload.plan ? String(payload.plan) : null,
+        expiresAt: expiryDate && Number.isFinite(expiryDate.getTime()) ? expiryDate.toISOString() : null
+      };
+    }
+
+    function firePassChange() {
+      window.dispatchEvent(new CustomEvent('passchange', { detail: currentPassInfo() }));
+    }
+
+    async function hasPass() {
+      supportPassRuntime.refreshRequired = supportPassRuntime.refreshRequired || !!kvGet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
+      clockMovedBackwards();
+      const token = kvGet(KEY_SUPPORT_PASS_TOKEN, '');
+      if (!token) {
+        supportPassRuntime.payload = null;
+        supportPassRuntime.verified = false;
+        setPassActive(false);
+        return false;
+      }
+      let payload = await verifyPassToken(token);
+      supportPassRuntime.payload = payload;
+      supportPassRuntime.verified = !!payload;
+      if (payload && (supportPassRuntime.refreshRequired || passNowMilliseconds() / 1000 > Number(payload.refresh_by))) {
+        supportPassRuntime.refreshRequired = true;
+        await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, true);
+        if (navigator.onLine) await refreshSupportPass(true);
+        payload = supportPassRuntime.payload;
+      }
+      const active = !!payload && supportPassRuntime.verified && !supportPassRuntime.refreshRequired &&
+        passNowMilliseconds() / 1000 < Number(payload.exp) &&
+        passNowMilliseconds() / 1000 <= Number(payload.refresh_by);
+      setPassActive(active);
+      return active;
+    }
+
+    async function passInfo() {
+      const active = await hasPass();
+      const info = currentPassInfo();
+      info.active = active;
+      return info;
+    }
+
+    async function requirePass(featureName) {
+      if (await hasPass()) return true;
+      openSupportPassDialog('plans', featureName || 'this feature');
+      return false;
+    }
+
+    window.hasPass = hasPass;
+    window.passInfo = passInfo;
+    window.requirePass = requirePass;
 
     function decodeBase64Url(value) {
       const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
@@ -2609,39 +2870,23 @@
       return bytes;
     }
 
-    async function cachedPassPublicKey(refresh) {
-      if (refresh && navigator.onLine && PASS_API_BASE !== 'YOUR_WORKER_URL') {
-        try {
-          const response = await fetch(passApiUrl('pubkey'), { headers: { 'Accept': 'application/json' } });
-          if (!response.ok) throw new Error('Public key request failed (' + response.status + ').');
-          const result = await response.json();
-          const key = result.publicKey || result.jwk || result;
-          if (!key || key.kty !== 'EC' || key.crv !== 'P-256' || !key.x || !key.y) {
-            throw new Error('The Support Pass public key is invalid.');
-          }
-          await kvSet(KEY_SUPPORT_PASS_PUBKEY, key);
-          return key;
-        } catch (e) {
-          const cached = kvGet(KEY_SUPPORT_PASS_PUBKEY, null);
-          if (cached) return cached;
-          throw e;
-        }
-      }
-      return kvGet(KEY_SUPPORT_PASS_PUBKEY, null);
-    }
-
-    async function verifyPassToken(token, refreshKey) {
+    async function verifyPassToken(token) {
       if (typeof token !== 'string') return null;
       const parts = token.split('.');
       if (parts.length !== 3) return null;
+      let header;
       let payload;
-      try { payload = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1]))); } catch (e) { return null; }
-      if (!payload || !Number.isFinite(Number(payload.exp))) return null;
-      let jwk;
-      try { jwk = await cachedPassPublicKey(refreshKey); } catch (e) { return null; }
-      if (!jwk || !window.crypto || !window.crypto.subtle) return null;
       try {
-        const key = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+        header = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0])));
+        payload = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[1])));
+      } catch (e) { return null; }
+      if (!header || header.alg !== 'ES256' || !payload || payload.iss !== 'deskall-api' ||
+          payload.aud !== 'deskall-study' || payload.v !== 1 ||
+          typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= 0 ||
+          typeof payload.refresh_by !== 'number' || !Number.isFinite(payload.refresh_by) || payload.refresh_by <= 0) return null;
+      if (!window.crypto || !window.crypto.subtle) return null;
+      try {
+        const key = await crypto.subtle.importKey('jwk', SUPPORT_PASS_PUBLIC_JWK, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
         const valid = await crypto.subtle.verify(
           { name: 'ECDSA', hash: 'SHA-256' },
           key,
@@ -2654,147 +2899,158 @@
       }
     }
 
-    async function saveVerifiedPass(token, code) {
-      const payload = await verifyPassToken(token, true);
-      if (!payload || Number(payload.exp) <= Date.now() / 1000) return false;
+    async function saveVerifiedPass(token, code, onlineValidation) {
+      const payload = await verifyPassToken(token);
+      if (!payload || Number(payload.exp) <= passNowMilliseconds() / 1000) return false;
       if (code && !(await kvSet(KEY_SUPPORT_PASS_CODE, String(code)))) return false;
       if (!(await kvSet(KEY_SUPPORT_PASS_TOKEN, token))) return false;
+      const wasActive = supportPassRuntime.active;
       supportPassRuntime.payload = payload;
       supportPassRuntime.verified = true;
-      supportPassRuntime.wasActive = isPassActive();
-      applySettings();
-      renderAll();
-      return true;
+      supportPassRuntime.refreshFailed = false;
+      if (onlineValidation) {
+        supportPassRuntime.refreshRequired = false;
+        await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
+        await kvSet(KEY_LAST_SEEN_ONLINE, Date.now());
+      }
+      await hasPass();
+      if (supportPassRuntime.active === wasActive) firePassChange();
+      return supportPassRuntime.active;
     }
 
-    async function refreshSupportPass() {
-      if (!navigator.onLine || supportPassRuntime.refreshing || !supportPassRuntime.payload ||
-          !Number.isFinite(Number(supportPassRuntime.payload.refresh_by)) ||
-          Date.now() / 1000 <= Number(supportPassRuntime.payload.refresh_by)) return;
+    async function refreshSupportPass(force) {
+      if (!navigator.onLine || supportPassRuntime.refreshing || !supportPassRuntime.payload) return false;
+      const refreshBy = Number(supportPassRuntime.payload.refresh_by);
+      if (!Number.isFinite(refreshBy) || (!force && passNowMilliseconds() / 1000 <= refreshBy)) return false;
       const token = kvGet(KEY_SUPPORT_PASS_TOKEN, '');
-      if (!token) return;
+      if (!token) return false;
       supportPassRuntime.refreshing = true;
       try {
         const result = await passApiRequest('status', { token: token });
-        if (result.token) await saveVerifiedPass(result.token);
+        if (result.token) {
+          const renewed = await saveVerifiedPass(result.token, null, true);
+          supportPassRuntime.refreshFailed = !renewed;
+          return renewed;
+        }
+        supportPassRuntime.refreshFailed = true;
+        return false;
       } catch (e) {
-        // Keep the locally verified token active if the refresh service is unavailable.
+        supportPassRuntime.refreshFailed = true;
+        return false;
       } finally {
         supportPassRuntime.refreshing = false;
       }
     }
 
     async function initializeSupportPass() {
-      const previousOnline = Number(kvGet(KEY_LAST_SEEN_ONLINE, 0)) || 0;
-      const now = Date.now();
-      supportPassRuntime.clockLocked = !!kvGet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
-      if (previousOnline && now < previousOnline && !navigator.onLine) {
-        supportPassRuntime.clockLocked = true;
-        await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, true);
-      }
-      if (navigator.onLine) {
-        supportPassRuntime.clockLocked = false;
-        await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
-        await kvSet(KEY_LAST_SEEN_ONLINE, now);
-        try { await cachedPassPublicKey(true); } catch (e) { /* Keep the app available when the service is unreachable. */ }
-      }
-      const token = kvGet(KEY_SUPPORT_PASS_TOKEN, '');
-      if (token) {
-        const payload = await verifyPassToken(token, navigator.onLine);
-        if (payload) {
-          supportPassRuntime.payload = payload;
-          supportPassRuntime.verified = true;
-          supportPassRuntime.wasActive = isPassActive();
-          await refreshSupportPass();
-        }
-      }
-      renderAll();
+      await kvDelete('supportPassPublicKey');
+      supportPassRuntime.refreshRequired = !!kvGet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
+      await hasPass();
     }
 
     async function passOnlineAgain() {
-      supportPassRuntime.clockLocked = false;
-      await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
-      await kvSet(KEY_LAST_SEEN_ONLINE, Date.now());
-      const token = kvGet(KEY_SUPPORT_PASS_TOKEN, '');
-      if (token) {
-        const payload = await verifyPassToken(token, true);
-        supportPassRuntime.payload = payload;
-        supportPassRuntime.verified = !!payload;
-        supportPassRuntime.wasActive = isPassActive();
-        await refreshSupportPass();
-      }
-      applySettings();
-      renderAll();
+      await hasPass();
     }
 
     function monitorSupportPass() {
       const now = Date.now();
-      const lastSeen = Number(kvGet(KEY_LAST_SEEN_ONLINE, 0)) || 0;
-      const clockMovedBack = lastSeen && now < lastSeen;
-      if (clockMovedBack && !supportPassRuntime.clockLocked) {
-        supportPassRuntime.clockLocked = true;
-        kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, true);
+      if (!clockMovedBackwards()) {
+        const lastSeen = Number(kvGet(KEY_LAST_SEEN_ONLINE, 0)) || 0;
+        if (!lastSeen || now >= lastSeen) kvSet(KEY_LAST_SEEN_ONLINE, now);
       }
-      if (navigator.onLine && !supportPassRuntime.clockLocked) kvSet(KEY_LAST_SEEN_ONLINE, now);
-      if (navigator.onLine) refreshSupportPass();
-      const active = isPassActive();
-      if (active !== supportPassRuntime.wasActive) {
-        supportPassRuntime.wasActive = active;
-        applySettings();
-        renderAll();
-      }
+      hasPass().catch(function () { toast('Could not verify the Support Pass.'); });
     }
 
     window.addEventListener('online', function () {
-      passOnlineAgain().catch(function (e) { console.warn('Support Pass could not be revalidated', e); });
+      passOnlineAgain().catch(function () { toast('Could not verify the Support Pass.'); });
     });
 
     /* Opens the plans and restore forms in the Support Pass dialog. */
-    function openSupportPassDialog(tab) {
-      renderSupportPassForm(tab || 'plans');
+    function openSupportPassDialog(tab, featureName) {
+      renderSupportPassForm(tab || 'plans', '', featureName);
       if (!$('supportPassDialog').open) $('supportPassDialog').showModal();
     }
 
-    function renderSupportPassForm(tab, error) {
+    function formatPassExpiry(expiresAt) {
+      const expiry = new Date(Number(expiresAt) * 1000);
+      if (!Number.isFinite(expiry.getTime())) return 'Unknown';
+      const date = expiry.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      const daysLeft = Math.max(0, Math.ceil((expiry.getTime() - passNowMilliseconds()) / 86400000));
+      return date + ' \u2022 ' + daysLeft + (daysLeft === 1 ? ' day left' : ' days left');
+    }
+
+    function renderSupportPassForm(tab, error, featureName) {
       supportPassRuntime.tab = tab === 'restore' ? 'restore' : 'plans';
       const restore = supportPassRuntime.tab === 'restore';
-      const active = isPassActive();
+      const active = supportPassRuntime.active;
       const passCode = String(kvGet(KEY_SUPPORT_PASS_CODE, '') || '');
       const expiresAt = supportPassRuntime.payload && Number(supportPassRuntime.payload.exp);
+      const hasStoredPass = !!kvGet(KEY_SUPPORT_PASS_TOKEN, '') || !!passCode;
+      const refreshNotice = !active && (supportPassRuntime.refreshRequired || supportPassRuntime.refreshFailed) ?
+        '<p class="small-print" role="status">Connect to the internet to refresh and verify your Support Pass.</p>' : '';
       const passSummary = active ?
         '<div class="pass-details"><div><strong>Pass Code</strong><p>' + (passCode ? esc(passCode) : 'Not saved on this device') + '</p>' +
         (passCode ? '<button type="button" class="btn btn-ghost btn-small" data-action="copy-pass-code">Copy</button>' : '') + '</div>' +
-        '<div><strong>Expiration Date</strong><p>' + (Number.isFinite(expiresAt) ? esc(new Date(expiresAt * 1000).toLocaleDateString()) : 'Unknown') + '</p></div></div>' : '';
+        '<div><strong>Expiration Date</strong><p>' + (Number.isFinite(expiresAt) ? esc(formatPassExpiry(expiresAt)) : 'Unknown') + '</p></div></div>' : '';
       $('supportPassBody').innerHTML =
         '<div class="dlg">' +
-        '<div class="install-hero"><span class="fold-tile big" style="--c:#2f6fed">' + icon('check') + '</span><h2 id="supportPassTitle">' + (active ? 'Manage Support Pass' : 'Support Pass') + '</h2></div>' +
-        passSummary +
-        '<p style="color:var(--text-muted)">Unlock extra themes and Supporter benefits with a time-limited pass.</p>' +
+        (featureName ? '<p class="pass-feature-prompt">Unlock ' + esc(featureName) + ' with the Support Pass</p>' : '') +
+        '<div class="install-hero"><span class="fold-tile big" style="--c:#2f6fed">' + icon('check') + '</span><h2 id="supportPassTitle">' + (active || featureName ? 'Manage Support Pass' : 'Support Pass') + '</h2></div>' +
+        refreshNotice + passSummary +
+        '<p style="color:var(--text-muted)">Unlock these benefits with a time-limited pass:</p>' +
+        '<ul class="pass-unlocks"><li>Custom themes</li><li>PDF grade report</li><li>Exam-week planner</li><li>Founding Supporter badge</li></ul>' +
         '<div class="tabs" role="tablist" aria-label="Support Pass options">' +
-        '<button type="button" class="tab" role="tab" aria-selected="' + (!restore) + '" data-action="support-tab" data-tab="plans">Get a pass</button>' +
+        '<button type="button" class="tab" role="tab" aria-selected="' + (!restore) + '" data-action="support-tab" data-tab="plans">' + (active ? 'Extend your pass' : 'Get a pass') + '</button>' +
         '<button type="button" class="tab" role="tab" aria-selected="' + restore + '" data-action="support-tab" data-tab="restore">Restore Pass</button></div>' +
         (restore ?
           '<form id="passRestoreForm" novalidate>' +
-          '<label class="field"><span>Email</span><input type="email" id="passRestoreEmail" maxlength="100" autocomplete="email" required></label>' +
+          '<label class="field"><span>Email</span><input type="email" id="passRestoreEmail" maxlength="100" autocomplete="email" placeholder="you@example.com" required><small class="field-hint">Used only to restore your pass.</small></label>' +
           '<label class="field"><span>Pass Code</span><input type="text" id="passRestoreCode" maxlength="11" autocomplete="off" placeholder="XXXXX-XXXXX" required></label>' +
           '<p class="error-text" id="supportPassError" role="alert">' + esc(error || '') + '</p>' +
           '<div class="dlg-actions"><button type="button" class="btn btn-ghost" data-action="close-dialog">Cancel</button><button type="submit" class="btn">Restore Pass</button></div></form>' :
-          '<label class="field"><span>Email</span><input type="email" id="passEmail" maxlength="100" autocomplete="email" required></label>' +
+          (active ? '<p class="small-print">New time is added to the end of your current pass.</p>' : '') +
+          '<label class="field"><span>Email</span><input type="email" id="passEmail" maxlength="100" autocomplete="email" placeholder="you@example.com" required></label>' +
           '<p class="error-text" id="supportPassError" role="alert">' + esc(error || '') + '</p>' +
           '<div class="field"><span>Choose your plan</span><div class="pass-plans">' +
           '<button type="button" class="btn btn-ghost" data-action="pass-checkout" data-plan="30d">30-Day Pass (GHS 10)</button>' +
           '<button type="button" class="btn btn-ghost" data-action="pass-checkout" data-plan="90d">90-Day Semester Pass (GHS 15)</button></div></div>' +
           '<p class="small-print">Payment is completed securely on the payment provider\u2019s page.</p>' +
           '<div class="dlg-actions"><button type="button" class="btn btn-ghost" data-action="close-dialog">Close</button></div>') +
+        (hasStoredPass ? '<div class="dlg-actions"><button type="button" class="btn btn-ghost btn-small" data-action="remove-support-pass">Remove pass from this device</button></div>' : '') +
         '</div>';
     }
 
+    function confirmRemoveSupportPass() {
+      askConfirm('Remove Support Pass from this device?', 'This removes the saved pass token and Pass Code from this device. It does not cancel your purchase.', 'Remove pass', function () {
+        removeSupportPass().catch(function () { toast('Could not remove the Support Pass from this device.'); });
+      });
+    }
+
+    async function removeSupportPass() {
+      const deleted = await Promise.all([
+        kvDelete(KEY_SUPPORT_PASS_TOKEN),
+        kvDelete(KEY_SUPPORT_PASS_CODE),
+        kvDelete(KEY_SUPPORT_PASS_CLOCK_LOCKED)
+      ]);
+      if (deleted.some(function (succeeded) { return !succeeded; })) {
+        throw new Error('Support Pass data could not be deleted from storage.');
+      }
+      supportPassRuntime.payload = null;
+      supportPassRuntime.verified = false;
+      supportPassRuntime.refreshRequired = false;
+      supportPassRuntime.refreshFailed = false;
+      await hasPass();
+      renderSupportPassForm('plans');
+      toast('Support Pass removed from this device.');
+    }
+
     function showPassCode(code, plan, expiresAt) {
+      const expiry = supportPassRuntime.payload && Number(supportPassRuntime.payload.exp);
       $('supportPassBody').innerHTML =
         '<div class="dlg"><div class="install-hero"><span class="fold-tile big" style="--c:#2f6fed">' + icon('check') + '</span><h2 id="supportPassTitle">Your Support Pass is ready</h2></div>' +
         '<p style="color:var(--text-muted)">Save this one-time Pass Code now. Take a screenshot or write it down somewhere safe; it will not be shown again.</p>' +
         '<p class="pass-code" aria-label="Pass Code">' + esc(code) + '</p>' +
-        '<p class="small-print">' + (plan ? 'Plan: ' + esc(plan) + '. ' : '') + (expiresAt ? 'Expires: ' + esc(expiresAt) + '.' : '') + '</p>' +
+        '<p class="small-print">' + (plan ? 'Plan: ' + esc(plan) + '. ' : '') + (Number.isFinite(expiry) ? 'Expires: ' + esc(formatPassExpiry(expiry)) + '.' : (expiresAt ? 'Expires: ' + esc(expiresAt) + '.' : '')) + '</p>' +
         '<div class="dlg-actions"><button type="button" class="btn" data-action="close-dialog">I saved my code</button></div></div>';
       if (!$('supportPassDialog').open) $('supportPassDialog').showModal();
     }
@@ -2814,7 +3070,10 @@
         error.textContent = '';
         const result = await passApiRequest('checkout', { email: email, plan: plan, user_id: '' });
         const authorization = new URL(result.authorization_url);
-        if (authorization.protocol !== 'https:') throw new Error('The payment link is invalid.');
+        if (authorization.protocol !== 'https:' || authorization.hostname !== 'checkout.paystack.com' ||
+            authorization.username || authorization.password || authorization.port) {
+          throw new Error('The payment link is invalid.');
+        }
         window.location.assign(authorization.href);
       } catch (e) {
         error.textContent = e.message || 'Could not start checkout. Please try again.';
@@ -2839,7 +3098,7 @@
       try {
         error.textContent = '';
         const result = await passApiRequest('restore', { email: email, code: code });
-        if (!result.token || !(await saveVerifiedPass(result.token, code))) throw new Error('The pass could not be verified or saved. Check your details and try again.');
+        if (!result.token || !(await saveVerifiedPass(result.token, code, true))) throw new Error('The pass could not be verified or saved. Check your details and try again.');
         renderSupportPassForm('plans');
         $('supportPassBody').insertAdjacentHTML('afterbegin', '<p class="small-print" role="status">Your Support Pass has been restored on this device.</p>');
       } catch (e) {
@@ -2858,11 +3117,7 @@
         if (!result || result.pending || !result.token || !result.code) {
           throw new Error('Your payment is still being confirmed. Use Restore Pass later if needed.');
         }
-        if (!(await saveVerifiedPass(result.token, result.code))) throw new Error('The returned pass could not be verified or saved.');
-        const url = new URL(window.location.href);
-        url.searchParams.delete('pass');
-        url.searchParams.delete('ref');
-        history.replaceState(null, '', url.pathname + url.search + url.hash);
+        if (!(await saveVerifiedPass(result.token, result.code, true))) throw new Error('The returned pass could not be verified or saved.');
         showPassCode(result.code, result.plan, result.expiresAt);
       } catch (e) {
         openSupportPassDialog();
@@ -2873,8 +3128,19 @@
 
     function handlePassReturnUrl() {
       const url = new URL(window.location.href);
-      if (url.searchParams.get('pass') === 'done' && url.searchParams.get('ref')) {
-        claimReturnedPass(url.searchParams.get('ref'));
+      const completed = url.searchParams.get('pass') === 'done';
+      const reference = url.searchParams.get('ref');
+      if (completed && reference) {
+        url.searchParams.delete('pass');
+        url.searchParams.delete('ref');
+        history.replaceState(null, '', url.pathname + url.search + url.hash);
+        if (reference.length <= 512 && /^[A-Za-z0-9._~+/=-]+$/.test(reference)) {
+          claimReturnedPass(reference);
+        } else {
+          openSupportPassDialog('plans', 'this feature');
+          const error = $('supportPassError');
+          if (error) error.textContent = 'The payment reference is invalid. Please try Restore Pass.';
+        }
       }
     }
 
@@ -3426,7 +3692,7 @@
       maybeShowWelcome();
       maybeShowGradesAnnouncement();
       scheduleBackupBanner();
-      initializeSupportPass().catch(function (e) { console.warn('Support Pass could not be checked', e); });
+      initializeSupportPass().catch(function () { toast('Could not verify the Support Pass.'); });
       handlePassReturnUrl();
       setInterval(tickClassCountdowns, 1000);   // live class countdowns
       setInterval(tickWidgets, 1000);   // Keep widgets updated.

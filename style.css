@@ -80,6 +80,52 @@
 }
 :root[data-theme="light"] { color-scheme: light; }
 
+/* Custom accents only replace the shared accent variables; base themes stay independent. */
+:root[data-accent="ocean"] {
+  --accent-primary-light: #075985; --accent-soft-light: #e0f2fe;
+  --accent-primary-dark: #7dd3fc; --accent-soft-dark: #12344a; --accent-on-dark: #082f49;
+}
+:root[data-accent="forest"] {
+  --accent-primary-light: #166534; --accent-soft-light: #dcfce7;
+  --accent-primary-dark: #86efac; --accent-soft-dark: #173a2b; --accent-on-dark: #052e16;
+}
+:root[data-accent="sunset"] {
+  --accent-primary-light: #9a3412; --accent-soft-light: #ffedd5;
+  --accent-primary-dark: #fdba74; --accent-soft-dark: #422c1a; --accent-on-dark: #431407;
+}
+:root[data-accent="violet"] {
+  --accent-primary-light: #6b21a8; --accent-soft-light: #f3e8ff;
+  --accent-primary-dark: #c4b5fd; --accent-soft-dark: #30264b; --accent-on-dark: #2e1065;
+}
+:root[data-accent="rose"] {
+  --accent-primary-light: #9f1239; --accent-soft-light: #ffe4e6;
+  --accent-primary-dark: #fda4af; --accent-soft-dark: #421f2a; --accent-on-dark: #4c0519;
+}
+:root[data-accent="graphite"] {
+  --accent-primary-light: #374151; --accent-soft-light: #e5e7eb;
+  --accent-primary-dark: #d1d5db; --accent-soft-dark: #303847; --accent-on-dark: #111827;
+}
+:root[data-accent] {
+  --primary: var(--accent-primary-light);
+  --primary-soft: var(--accent-soft-light);
+  --on-primary: #ffffff;
+  --focus: var(--accent-primary-light);
+}
+:root[data-theme="dark"][data-accent] {
+  --primary: var(--accent-primary-dark);
+  --primary-soft: var(--accent-soft-dark);
+  --on-primary: var(--accent-on-dark);
+  --focus: var(--accent-primary-dark);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"])[data-accent] {
+    --primary: var(--accent-primary-dark);
+    --primary-soft: var(--accent-soft-dark);
+    --on-primary: var(--accent-on-dark);
+    --focus: var(--accent-primary-dark);
+  }
+}
+
 /* 2. Base resets */
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -182,6 +228,8 @@ svg.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-wid
 .banner-warn   { background: var(--warn-bg);   border-color: var(--warn-border);   color: var(--warn); }
 .banner-text { flex: 1; min-width: 0; font-weight: 600; }
 .banner-text small { display: block; font-weight: 500; opacity: .9; }
+.banner-class-text strong { display: block; }
+.banner-class-text > span { display: block; font-size: 13px; font-weight: 500; }
 .banner .btn { background: transparent; color: inherit; border-color: currentColor; }
 
 .alert-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); }
@@ -482,6 +530,24 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 .tab:hover { color: var(--text); }
 .tab[aria-selected="true"] { color: var(--primary); border-bottom-color: var(--primary); }
 
+/* Printable grade report */
+.grades-head-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.grade-report { padding: 28px; background: #fff; color: #17233b; }
+.grade-report-header { margin-bottom: 24px; padding-bottom: 14px; border-bottom: 2px solid #17233b; }
+.grade-report-header h1 { margin: 0 0 5px; font-size: 26px; }
+.grade-report-header p { margin-top: 2px; }
+.grade-report-student { font-size: 18px; font-weight: 650; }
+.grade-report section { margin-top: 22px; }
+.grade-report section h2 { margin-bottom: 8px; font-size: 17px; }
+.grade-report-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.grade-report-table th, .grade-report-table td { padding: 7px 8px; border: 1px solid #87909d; text-align: left; }
+.grade-report-table thead th { background: #eef1f5; font-weight: 700; }
+.grade-report-note { margin-top: 7px; font-size: 12px; }
+.grade-report-gpa strong { font-size: 28px; }
+.grade-report-gpa p { font-size: 13px; }
+.grade-report-footer { margin-top: 30px; padding-top: 10px; border-top: 1px solid #87909d; font-size: 12px; }
+.grade-report-actions { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 18px; }
+
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 0; border-top: 1px solid var(--border); }
 .card-head + .set-row { border-top: 0; }
 .set-text { min-width: 0; }
@@ -522,6 +588,7 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 @media (max-width: 820px) { .reminder-banner { left: 12px; right: 12px; width: auto; bottom: calc(86px + env(safe-area-inset-bottom)); } }
 @media (prefers-reduced-motion: reduce) { .reminder-banner { animation: none; } }
 .small-print { font-size: 13px; color: var(--text-muted); margin-top: 10px; }
+.field-hint { display: block; margin-top: 4px; color: var(--text-muted); font-size: 12.5px; }
 
 /* Support Pass plans and one-time code */
 .pass-plans { display: grid; grid-template-columns: 1fr 1fr; }
@@ -530,11 +597,33 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 .pass-details { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
 .pass-details strong { display: block; font-size: 13px; }
 .pass-details p { margin: 2px 0 8px; overflow-wrap: anywhere; font-weight: 650; }
+.pass-unlocks { list-style: disc; margin: 6px 0 14px; padding-left: 22px; color: var(--text); }
+.pass-feature-prompt { margin: 0 0 12px; padding: 10px 12px; border-radius: 9px; background: var(--primary-soft); color: var(--text); font-weight: 700; }
+.pass-lock { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface-2); color: var(--text); font-size: 11.5px; font-weight: 700; line-height: 1.5; vertical-align: middle; white-space: nowrap; }
+.pass-lock .ic { width: 13px; height: 13px; }
+.custom-themes-hint { margin: -4px 0 12px; color: var(--text-muted); }
+.accent-swatches { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.accent-swatch { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); text-align: left; }
+.accent-swatch:hover, .accent-swatch.is-selected { border-color: var(--primary); background: var(--primary-soft); }
+.accent-swatch:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.accent-dot { width: 18px; height: 18px; flex: none; border: 1px solid var(--border); border-radius: 50%; background: var(--swatch-color); }
+.accent-name { flex: 1; font-weight: 650; }
+.accent-swatch .pass-lock { flex: none; }
+[data-accent-choice="ocean"] { --swatch-color: #075985; }
+[data-accent-choice="forest"] { --swatch-color: #166534; }
+[data-accent-choice="sunset"] { --swatch-color: #9a3412; }
+[data-accent-choice="violet"] { --swatch-color: #6b21a8; }
+[data-accent-choice="rose"] { --swatch-color: #9f1239; }
+[data-accent-choice="graphite"] { --swatch-color: #374151; }
 @media (max-width: 640px) {
   .btn-support-pass span { display: none; }
   .btn-support-pass { padding: 9px 11px; }
   .pass-plans { grid-template-columns: 1fr; }
   .pass-details { grid-template-columns: 1fr; }
+  .banner-class { align-items: flex-start; }
+  .banner-class-text strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+  .banner-class-text > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
+  .banner-class-text small { display: none; }
 }
 
 /* 12f. Widgets and switches */
@@ -689,3 +778,29 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 .dl-only { display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 650; color: var(--text-muted); background: var(--surface-2); border: 1px solid var(--border); }
 .dz-tip { display: block; margin-top: 6px; font-size: 12.5px; }
 .viewer-note small { display: block; margin-top: 8px; }
+
+@media (max-width: 640px) {
+  .grades-head { flex-direction: column; }
+  .grades-head-actions { width: 100%; justify-content: flex-start; }
+}
+
+@page { size: A4; margin: 16mm; }
+@media print {
+  html, body { width: 210mm !important; min-height: 297mm !important; margin: 0 !important; background: #fff !important; color: #000 !important; }
+  body > :not(#gradeReportDialog) { display: none !important; }
+  #gradeReportDialog[open] {
+    position: static !important; display: block !important; inset: auto !important;
+    width: auto !important; max-width: none !important; max-height: none !important;
+    margin: 0 !important; padding: 0 !important; overflow: visible !important;
+    border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+    background: #fff !important; color: #000 !important;
+  }
+  #gradeReportDialog::backdrop { display: none !important; }
+  .grade-report, .grade-report * { color: #000 !important; background: #fff !important; box-shadow: none !important; }
+  .grade-report { padding: 0 !important; }
+  .grade-report-actions { display: none !important; }
+  .grade-report-table { page-break-inside: auto; }
+  .grade-report-table thead { display: table-header-group; }
+  .grade-report-table tr, .grade-report-footer { break-inside: avoid; page-break-inside: avoid; }
+  .grade-report-table th, .grade-report-table td { border-color: #000 !important; }
+}
