@@ -40,7 +40,7 @@
     /* A2. App info */
     const APP_INFO = {
       NAME: 'StudyDesk',
-      VERSION: '1.4.4',
+      VERSION: '1.4.5',
 
       /* Set a Tally form URL to enable Settings > Feedback. */
       TALLY_FORM_URL: 'https://tally.so/r/NqXDdl',   // <-- PASTE YOUR TALLY LINK HERE
@@ -1734,6 +1734,7 @@
         case 'open-support-pass': openSupportPassDialog(); break;
         case 'support-tab': renderSupportPassForm(el.dataset.tab); break;
         case 'pass-checkout': beginPassCheckout(el.dataset.plan); break;
+        case 'retry-pass-claim': claimReturnedPass(readPendingPassClaimReference()); break;
         case 'copy-pass-code': copySupportPassCode(); break;
         case 'remove-support-pass': confirmRemoveSupportPass(); break;
         case 'custom-theme':
@@ -2741,8 +2742,9 @@
 
 
     /* Support Pass: local verification and Worker API requests. */
-    const supportPassRuntime = { payload: null, verified: false, refreshRequired: false, refreshFailed: false, active: false, refreshing: false, tab: 'plans' };
+    const supportPassRuntime = { payload: null, verified: false, refreshRequired: false, refreshFailed: false, active: false, refreshing: false, claiming: false, pendingClaimReference: null, tab: 'plans' };
     const PASS_CLAIM_KEY_PREFIX = 'claim:';
+    const PASS_PENDING_REFERENCE_KEY = 'pendingPassClaimReference';
     const PASS_CLAIM_MAX_AGE_MS = 24 * 60 * 60 * 1000;
     const PASS_CLAIM_MISSING_MESSAGE = 'We couldn\'t finish this on this device. Use Restore Pass with your email and pass code, or write to deskall.gh@gmail.com.';
 
@@ -2758,7 +2760,54 @@
           claim_secret: secret,
           timestamp: Date.now()
         }));
+        if (savePendingPassClaimReference(reference)) return true;
+        localStorage.removeItem(PASS_CLAIM_KEY_PREFIX + reference);
+        return false;
+      } catch (e) {
+        try {
+          localStorage.removeItem(PASS_CLAIM_KEY_PREFIX + reference);
+        } catch (cleanupError) {
+          console.warn('Could not clear incomplete checkout claim data.');
+        }
+        return false;
+      }
+    }
+
+    function savePendingPassClaimReference(reference) {
+      if (!isValidPassReference(reference)) return false;
+      try {
+        localStorage.setItem(PASS_PENDING_REFERENCE_KEY, JSON.stringify({
+          reference: reference,
+          timestamp: Date.now()
+        }));
         return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function readPendingPassClaimReference() {
+      try {
+        const raw = localStorage.getItem(PASS_PENDING_REFERENCE_KEY);
+        if (!raw) return null;
+        const entry = JSON.parse(raw);
+        const timestamp = entry && Number(entry.timestamp);
+        if (!entry || !isValidPassReference(entry.reference) || !Number.isFinite(timestamp) ||
+            Date.now() - timestamp > PASS_CLAIM_MAX_AGE_MS || timestamp > Date.now() + 300000) {
+          localStorage.removeItem(PASS_PENDING_REFERENCE_KEY);
+          return null;
+        }
+        return entry.reference;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function clearPendingPassClaimReference(reference) {
+      try {
+        const pending = readPendingPassClaimReference();
+        if (pending === reference) localStorage.removeItem(PASS_PENDING_REFERENCE_KEY);
+        return pending !== reference || localStorage.getItem(PASS_PENDING_REFERENCE_KEY) === null;
       } catch (e) {
         return false;
       }
@@ -2797,6 +2846,8 @@
       try {
         const now = Date.now();
         const keys = [];
+        let latestReference = null;
+        let latestTimestamp = 0;
         for (let i = 0; i < localStorage.length; i++) {
           const key = localStorage.key(i);
           if (key && key.indexOf(PASS_CLAIM_KEY_PREFIX) === 0) keys.push(key);
@@ -2809,8 +2860,18 @@
               entry.claim_secret.length > 4096 || !Number.isFinite(timestamp) ||
               now - timestamp > PASS_CLAIM_MAX_AGE_MS || timestamp > now + 300000) {
             localStorage.removeItem(key);
+          } else {
+            const reference = key.slice(PASS_CLAIM_KEY_PREFIX.length);
+            if (isValidPassReference(reference) && timestamp >= latestTimestamp) {
+              latestReference = reference;
+              latestTimestamp = timestamp;
+            }
           }
         });
+        const pendingReference = readPendingPassClaimReference();
+        if (latestReference && (!pendingReference || !readPassClaimSecret(pendingReference))) {
+          savePendingPassClaimReference(latestReference);
+        }
       } catch (e) {
         toast('Could not clean up expired checkout data from this browser.');
       }
@@ -3074,8 +3135,13 @@
       const passCode = String(kvGet(KEY_SUPPORT_PASS_CODE, '') || '');
       const expiresAt = supportPassRuntime.payload && Number(supportPassRuntime.payload.exp);
       const hasStoredPass = !!kvGet(KEY_SUPPORT_PASS_TOKEN, '') || !!passCode;
+      const pendingReference = !active && (supportPassRuntime.pendingClaimReference || readPendingPassClaimReference());
+      const canRetryClaim = !!pendingReference && !!readPassClaimSecret(pendingReference);
       const refreshNotice = !active && (supportPassRuntime.refreshRequired || supportPassRuntime.refreshFailed) ?
         '<p class="small-print" role="status">Connect to the internet to refresh and verify your Support Pass.</p>' : '';
+      const pendingClaimNotice = canRetryClaim ?
+        '<p class="small-print" role="status">If you have completed a recent purchase, you can retry pass activation here.</p>' +
+        '<button type="button" class="btn btn-ghost btn-small" data-action="retry-pass-claim">Check payment and activate pass</button>' : '';
       const passSummary = active ?
         '<div class="pass-details"><div><strong>Pass Code</strong><p>' + (passCode ? esc(passCode) : 'Not saved on this device') + '</p>' +
         (passCode ? '<button type="button" class="btn btn-ghost btn-small" data-action="copy-pass-code">Copy</button>' : '') + '</div>' +
@@ -3084,7 +3150,7 @@
         '<div class="dlg">' +
         (featureName ? '<p class="pass-feature-prompt">Unlock ' + esc(featureName) + ' with the Support Pass</p>' : '') +
         '<div class="install-hero"><span class="fold-tile big" style="--c:#2f6fed">' + icon('check') + '</span><h2 id="supportPassTitle">' + (active || featureName ? 'Manage Support Pass' : 'Support Pass') + '</h2></div>' +
-        refreshNotice + passSummary +
+        refreshNotice + passSummary + pendingClaimNotice +
         '<p style="color:var(--text-muted)">Unlock these benefits with a time-limited pass:</p>' +
         '<ul class="pass-unlocks"><li>Custom themes</li><li>PDF grade report</li><li>Exam-week planner</li><li>Founding Supporter badge</li></ul>' +
         '<div class="tabs" role="tablist" aria-label="Support Pass options">' +
@@ -3203,44 +3269,64 @@
     }
 
     async function claimReturnedPass(reference) {
+      if (supportPassRuntime.claiming) return false;
       if (!isValidPassReference(reference)) {
         showMissingPassClaim();
-        return;
+        return false;
       }
       const claimSecret = readPassClaimSecret(reference);
       if (!claimSecret) {
         showMissingPassClaim();
-        return;
+        return false;
       }
+      supportPassRuntime.claiming = true;
+      supportPassRuntime.pendingClaimReference = reference;
+      savePendingPassClaimReference(reference);
+      openSupportPassDialog('plans');
+      const claimError = $('supportPassError');
+      if (claimError) claimError.textContent = 'Checking your payment and activating your Support Pass...';
       try {
         let result;
-        for (let attempt = 0; attempt <= 5; attempt++) {
+        for (let attempt = 0; attempt < 12; attempt++) {
           result = await passApiRequest('status', { reference: reference, claim_secret: claimSecret });
           if (!result.pending) break;
-          if (attempt < 5) await new Promise(function (resolve) { setTimeout(resolve, 3000); });
+          if (attempt < 11) {
+            if (claimError) claimError.textContent = 'Your payment is still being confirmed. Checking again (' + (attempt + 1) + ' of 12)...';
+            await new Promise(function (resolve) { setTimeout(resolve, 5000); });
+          }
         }
         if (!result || result.pending || !result.token || !result.code) {
-          throw new Error('Could not confirm your Support Pass. Please try again or use Restore Pass.');
+          throw new Error('Your payment has not been confirmed yet. The activation details are saved on this device; use “Check payment and activate pass” to retry. If you were charged and it still fails, contact deskall.gh@gmail.com with payment reference ' + reference + '.');
         }
         if (!(await saveVerifiedPass(result.token, result.code, true))) throw new Error('The returned pass could not be verified or saved.');
         showPassCode(result.code, result.plan, result.expiresAt);
-        if (!deletePassClaimSecret(reference)) {
-          toast('Your pass is ready, but temporary checkout data could not be removed from this device.');
-          return;
+        const secretDeleted = deletePassClaimSecret(reference);
+        if (secretDeleted) {
+          clearPendingPassClaimReference(reference);
+          supportPassRuntime.pendingClaimReference = null;
         }
         removePassReturnParameters();
+        if (!secretDeleted) {
+          toast('Your pass is ready, but temporary checkout data could not be removed from this device.');
+        }
       } catch (e) {
-        openSupportPassDialog();
+        openSupportPassDialog('plans');
         const error = $('supportPassError');
-        if (error) error.textContent = 'Could not confirm your Support Pass. Please try again or use Restore Pass.';
+        if (error) error.textContent = e.message || 'Could not confirm your Support Pass. Try again or contact deskall.gh@gmail.com with your payment reference.';
+      } finally {
+        supportPassRuntime.claiming = false;
       }
+      return supportPassRuntime.active;
     }
 
     function handlePassReturnUrl() {
       const url = new URL(window.location.href);
       const completed = url.searchParams.get('pass') === 'done';
       const reference = url.searchParams.get('ref');
-      if (completed) claimReturnedPass(reference);
+      if (completed) {
+        removePassReturnParameters();
+        claimReturnedPass(reference);
+      }
     }
 
     async function copySupportPassCode() {
