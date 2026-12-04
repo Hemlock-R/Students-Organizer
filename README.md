@@ -7,6 +7,7 @@ StudyDesk is a lightweight student organizer built with plain HTML, CSS, and Jav
 ## Features
 
 - Organize course files in color-coded folders and subfolders.
+- Upload and preview `.pptx` slides inside the app.
 - Add deadlines and view them in the dashboard, alerts, and calendar.
 - Track weekly tasks and recurring classes.
 - Customize reminders, appearance, and dashboard widgets.
@@ -43,9 +44,11 @@ The browser API `await window.hasPass()` verifies the stored pass locally (inclu
 
 ## Offline support
 
-The service worker caches the app page, stylesheet, and main script, then uses the network when available and the cache when offline. The first visit must be online to install the service worker and cache the app shell.
+The service worker caches the app page, stylesheet, and main script, then uses the network when available and the cache when offline. The PPTX preview engine is loaded only when first needed and then cached for offline use. The first visit must be online to install the service worker and cache the app shell.
 
-Some optional features use network resources: Umami receives page usage, performance and error metrics, plus clicks on the Add deadline and Export backup actions. Mobile PDF previews can load PDF.js from a CDN when needed.
+PPTX files are rendered locally in the browser; StudyDesk blocks external media references embedded in presentations and applies limits while reading their contents. Rendering may differ from PowerPoint, and unsupported or damaged presentations can still be downloaded. Some optional features use network resources: Umami receives page usage, performance and error metrics, plus clicks on the Add deadline and Export backup actions. Mobile PDF previews can load PDF.js from a CDN when needed.
+
+The bundled `@aiden0z/pptx-renderer` 1.4.0 and its license notices are in [`vendor/pptx-renderer/`](./vendor/pptx-renderer/).
 
 ## Security
 

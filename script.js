@@ -40,13 +40,13 @@
     /* A2. App info */
     const APP_INFO = {
       NAME: 'StudyDesk',
-      VERSION: '1.4.6',
+      VERSION: '1.5.0',
 
       /* Set a Tally form URL to enable Settings > Feedback. */
       TALLY_FORM_URL: 'https://tally.so/r/NqXDdl',   // <-- PASTE YOUR TALLY LINK HERE
 
       /* Optional contact shown on the Feedback and Privacy tabs. */
-      CONTACT_EMAIL: '',    // <-- e.g. 'hello@yourdomain.com'
+      CONTACT_EMAIL: 'deskall.gh@gmail.com',
 
       /* Update when the Privacy policy changes. */
       PRIVACY_UPDATED: 'December 2, 2026',
@@ -100,6 +100,8 @@
     let state = emptyState();          // folders, files, deadlines, checklist ticks
     const runtimeFiles = {};           // only used if IndexedDB is blocked: files kept in memory for this visit
     const blobUrls = {};               // temporary preview links for the file viewer (fileId -> url)
+    let activePptxViewer = null;
+    let pptxRenderRequest = 0;
     let db = null;                     // the open IndexedDB database (null if the browser blocks it)
     const kvCache = {};                // a copy of every small saved value so the app can read it instantly
     let storageWorks = true;           // flips to false if IndexedDB can't be used
@@ -196,10 +198,14 @@
     /* Returns the office-file type that requires downloading, if any. */
     function downloadOnlyKind(name) {
       const ext = (String(name).split('.').pop() || '').toLowerCase();
-      if (/^(ppt|pptx|pps|ppsx|odp|key)$/.test(ext)) return 'PowerPoint';
+      if (/^(ppt|pps|ppsx|odp|key)$/.test(ext)) return 'PowerPoint';
       if (/^(doc|docx|odt|rtf)$/.test(ext)) return 'Word';
       if (/^(xls|xlsx|ods)$/.test(ext)) return 'Excel';
       return '';
+    }
+
+    function isPptxFile(name) {
+      return /\.pptx$/i.test(String(name));
     }
 
     /* Viewer message for files that cannot be previewed. */
@@ -1200,7 +1206,7 @@
       html += '<div class="dropzone" data-action="pick-files" tabindex="0" role="button" aria-label="Upload files to ' + esc(folderPath(f.id)) + '">' +
         icon('upload') + '<strong>Drop files here or click to choose</strong>' +
         '<span>They will be added to ' + esc(folderPath(f.id)) + '</span>' +
-            '<span class="dz-tip">Tip: PDFs, images and text open inside the app. PowerPoint, Word and Excel files are download-only.</span></div>';
+            '<span class="dz-tip">Tip: PDFs, PPTX slides, images and text open inside the app. Other PowerPoint, Word and Excel files are download-only.</span></div>';
 
       if (!files.length) {
         html += '<div class="empty" style="margin-top:14px"><strong>No files in this folder yet</strong>' + (subs.length ? 'Open a subfolder above, or upload here.' : 'Upload lecture slides, notes, or readings.') + '</div>';
@@ -1238,7 +1244,7 @@
         const unsaved = recs.filter(function (r) { return !r.stored; }).length;
             const noPreview = recs.filter(function (r) { return downloadOnlyKind(r.name); });
         if (unsaved) toast(unsaved + (unsaved === 1 ? ' file' : ' files') + ' couldn\u2019t be saved on this device and will only last until you close the page.');
-        else if (noPreview.length) toast(downloadOnlyKind(noPreview[0].name) + ' files can\u2019t be previewed here. Export to PDF to read slides inside StudyDesk.');
+        else if (noPreview.length) toast(downloadOnlyKind(noPreview[0].name) + ' files can\u2019t be previewed here. Export to PDF to read them inside StudyDesk.');
             else if (!tooBig.length) toast(recs.length + (recs.length === 1 ? ' file' : ' files') + ' added to ' + folderPath(folderId));
         renderAll();
       });
@@ -1294,10 +1300,38 @@
       }
     }
 
+    function disposePptxViewer() {
+      pptxRenderRequest++;
+      if (activePptxViewer) {
+        activePptxViewer.destroy();
+        activePptxViewer = null;
+      }
+    }
+
+    async function renderPptxPreview(blob, body, requestId) {
+      const renderer = await import('./vendor/pptx-renderer/renderer.browser.es.js');
+      if (requestId !== pptxRenderRequest) return;
+      const viewer = await renderer.PptxViewer.open(await blob.arrayBuffer(), body, {
+        zipLimits: renderer.RECOMMENDED_ZIP_LIMITS,
+        externalMedia: 'block',
+        lazySlides: true,
+        lazyMedia: true,
+        listOptions: { windowed: true, initialSlides: 2, batchSize: 4 },
+        scrollContainer: body
+      });
+      if (requestId !== pptxRenderRequest) {
+        viewer.destroy();
+        return;
+      }
+      activePptxViewer = viewer;
+    }
+
     /* Opens a saved file in the viewer when its type is supported. */
     function openFileViewer(id) {
       const f = state.files.find(function (x) { return x.id === id; });
       if (!f) return;
+      disposePptxViewer();
+      const requestId = pptxRenderRequest;
       $('viewerTitle').textContent = f.name;
       $('viewerMeta').textContent = folderPath(f.folderId) + ', ' + formatSize(f.size);
       const body = $('viewerBody');
@@ -1307,6 +1341,7 @@
       $('viewerDialog').showModal();
 
       getFileBlob(id).then(function (blob) {
+        if (requestId !== pptxRenderRequest) return;
         if (!blob) {
           body.innerHTML = '<div class="viewer-note">This file\u2019s contents aren\u2019t saved on this device (for example it was too big for a backup). Upload it again to view it.</div>';
           return;
@@ -1339,9 +1374,20 @@
           }).catch(function () {
             body.innerHTML = '<div class="viewer-note">Couldn\u2019t show a preview. Use Download to open it.</div>';
           });
+        } else if (isPptxFile(f.name)) {
+          body.innerHTML = '<div class="viewer-note">Preparing PowerPoint preview\u2026</div>';
+          renderPptxPreview(blob, body, requestId).catch(function (error) {
+            if (requestId !== pptxRenderRequest) return;
+            console.error('StudyDesk could not render this PowerPoint file.', error);
+            body.innerHTML = '<div class="viewer-note">Couldn\u2019t preview this PowerPoint file. It may be damaged or use unsupported features. Use Download to open the original file.</div>';
+          });
         } else {
           body.innerHTML = noPreviewNote(f.name);
         }
+      }).catch(function (error) {
+        if (requestId !== pptxRenderRequest) return;
+        console.error('StudyDesk could not read this file.', error);
+        body.innerHTML = '<div class="viewer-note">Couldn\u2019t read this file. Try uploading it again.</div>';
       });
     }
 
@@ -1842,6 +1888,7 @@
       handleFiles(e.target.files, ui.folderId);
       e.target.value = '';   // lets you pick the same file again later
     });
+    $('viewerDialog').addEventListener('close', disposePptxViewer);
 
     /* Drag-and-drop: highlight the box and accept dropped files. */
     document.addEventListener('dragover', function (e) {
