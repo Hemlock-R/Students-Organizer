@@ -47,6 +47,7 @@
 
       /* Optional contact shown on the Feedback and Privacy tabs. */
       CONTACT_EMAIL: 'deskall.gh@gmail.com',
+      CONTACT_PHONE: '+233 54 110 8316',
 
       /* Update when the Privacy policy changes. */
       PRIVACY_UPDATED: 'December 2, 2026',
@@ -418,7 +419,6 @@
     const KEY_LAST_BACKUP = 'lastBackupAt';          // when the last backup was exported (ms)
     const KEY_BACKUP_SNOOZE = 'backupSnoozeUntil';  // backup reminder stays quiet until then (ms)
     const KEY_NOTE = 'note';                    // the Quick note widget text
-    const KEY_GRADES_ANNOUNCEMENT = 'gradesAnnouncementV1'; // whether the Grades announcement was dismissed
     const KEY_INSTALL = 'installDismissed';     // when "Install app" was last dismissed
     const KEY_INSTALLED = 'appInstalled';       // true once the browser reported the app was installed (hides the Install button)
 
@@ -1757,10 +1757,6 @@
       switch (action) {
         case 'nav': showView(el.dataset.view); break;
         case 'go-alerts': openAlertsDialog(); break;
-        case 'go-to-courses':
-          $('gradesAnnouncementDialog').close();
-          showView('files');
-          break;
         case 'add-deadline': openDeadlineModal({ date: todayStr() }); break;
         case 'add-on-day': openDeadlineModal({ date: el.dataset.date }); break;
         case 'view-deadline': openViewDialog(id); break;
@@ -2369,28 +2365,41 @@
       return u + (u.indexOf('?') > -1 ? '&' : '?') + 'alignLeft=1&hideTitle=1&transparentBackground=1';
     }
 
+    function contactLinksHTML() {
+      const links = [];
+      const phone = String(APP_INFO.CONTACT_PHONE || '').trim();
+      const phoneDigits = phone.replace(/\D/g, '');
+      if (phoneDigits) {
+        links.push('call <a href="tel:+' + esc(phoneDigits) + '">' + esc(phone) + '</a>');
+        links.push('chat on <a href="https://wa.me/' + esc(phoneDigits) + '" target="_blank" rel="noopener noreferrer">WhatsApp</a>');
+      }
+      if (APP_INFO.CONTACT_EMAIL) {
+        links.push('email <a href="mailto:' + esc(APP_INFO.CONTACT_EMAIL) + '">' + esc(APP_INFO.CONTACT_EMAIL) + '</a>');
+      }
+      return links.join(' or ');
+    }
+
     /* The Feedback tab: shows your Tally form, or a notice if it isn't connected yet. */
     function feedbackHTML() {
       const embed = feedbackEmbedUrl();
-      const mail = APP_INFO.CONTACT_EMAIL ? '<a href="mailto:' + esc(APP_INFO.CONTACT_EMAIL) + '">' + esc(APP_INFO.CONTACT_EMAIL) + '</a>' : '';
+      const contact = contactLinksHTML();
       let h = '<div class="settings-wrap"><div class="card prose"><div class="card-head"><h2>Send feedback</h2></div>' +
         '<p class="lead">Tell us what\u2019s working and what isn\u2019t.</p>' +
+        (contact ? '<p>Need help? ' + contact + '.</p>' : '') +
         '<p>Found a bug, or have an idea that would make ' + esc(APP_INFO.NAME) + ' better for students? Every message is read.</p>';
       if (embed) {
         h += '<iframe class="frame" src="' + esc(embed) + '" title="Feedback form" loading="lazy"></iframe>' +
           '<p style="margin-top:12px"><a class="btn btn-ghost btn-small" href="' + esc(APP_INFO.TALLY_FORM_URL.trim()) + '" target="_blank" rel="noopener">Open the form in a new tab</a></p>';
       } else {
         h += '<div class="empty" style="margin-top:14px"><strong>The feedback form isn\u2019t available yet</strong>' +
-          (mail ? 'For now, email us at ' + mail + '.' : 'Please check back soon.') + '</div>';
+          (contact ? 'For now, contact us via ' + contact + '.' : 'Please check back soon.') + '</div>';
       }
       return h + '</div></div>';
     }
 
     /* Update this wording when the app's data practices change. */
     function privacyHTML() {
-      const contact = APP_INFO.CONTACT_EMAIL
-        ? 'email <a href="mailto:' + esc(APP_INFO.CONTACT_EMAIL) + '">' + esc(APP_INFO.CONTACT_EMAIL) + '</a> or use the Feedback tab'
-        : 'use the Feedback tab';
+      const contact = contactLinksHTML() || 'use the Feedback tab';
       return '<div class="settings-wrap"><div class="card prose"><div class="card-head"><h2>Privacy policy</h2><span class="hint">Updated ' + esc(APP_INFO.PRIVACY_UPDATED) + '</span></div>' +
         '<p class="lead">' + esc(APP_INFO.NAME) + ' stores your course data and files on this device. Umami receives website usage, performance and error metrics. Feedback and Support Pass details are sent only when you choose to submit them.</p>' +
 
@@ -2640,12 +2649,6 @@
     /* Shows install help when appropriate. */
     function maybeAutoShowInstall() {
       if (appIsInstalled() || installRecentlyDismissed()) return;
-      if ($('gradesAnnouncementDialog').open) {
-        $('gradesAnnouncementDialog').addEventListener('close', function () {
-          setTimeout(maybeAutoShowInstall, 900);
-        }, { once: true });
-        return;
-      }
       if (document.querySelector('dialog[open]')) return;
       showInstallPopup();
     }
@@ -2748,23 +2751,6 @@
       $('welcomeDialog').showModal();
       setTimeout(function () { $('welcomeName').focus(); }, 60);
     }
-
-    /* Announces Grades once, after any currently open dialog has closed. */
-    function maybeShowGradesAnnouncement() {
-      if (kvGet(KEY_GRADES_ANNOUNCEMENT, false)) return;
-      const openDialogs = document.querySelectorAll('dialog[open]');
-      if (openDialogs.length) {
-        Array.prototype.forEach.call(openDialogs, function (dialog) {
-          dialog.addEventListener('close', maybeShowGradesAnnouncement, { once: true });
-        });
-        return;
-      }
-      $('gradesAnnouncementDialog').showModal();
-    }
-
-    $('gradesAnnouncementDialog').addEventListener('close', function () {
-      kvSet(KEY_GRADES_ANNOUNCEMENT, true);
-    });
 
     /* Saves the name and closes the welcome dialog. */
     function finishWelcome(name) {
@@ -3982,7 +3968,6 @@
       ui.folderId = rootFolders()[0] ? rootFolders()[0].id : null;
       showView('dashboard');
       maybeShowWelcome();
-      maybeShowGradesAnnouncement();
       scheduleBackupBanner();
       initializeSupportPass().catch(function (error) { toast(error.message || 'Could not verify the Support Pass.'); });
       handlePassReturnUrl();
