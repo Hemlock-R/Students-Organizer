@@ -43,6 +43,17 @@ function createStorageHelpers() {
   return vm.runInContext(code, context);
 }
 
+function createDeviceIdHelper(localStorage, randomUUID) {
+  const context = vm.createContext({
+    localStorage: localStorage || createLocalStorage(),
+    window: { crypto: { randomUUID: randomUUID || function () { return '123e4567-e89b-42d3-a456-426614174000'; } } },
+    KEY_SUPPORT_PASS_DEVICE_ID: 'supportPassDeviceId'
+  });
+  const code = 'let supportPassDeviceIdCandidate = null;\n' +
+    getSource('function getSupportPassDeviceId()', 'function isValidPassReference');
+  return vm.runInContext(code + '\ngetSupportPassDeviceId;', context);
+}
+
 function createClaimHarness(apiResponse) {
   const storage = createStorageHelpers();
   const statusCalls = [];
@@ -56,6 +67,7 @@ function createClaimHarness(apiResponse) {
     },
     readPassClaimSecret: storage.readPassClaimSecret,
     deletePassClaimSecret: storage.deletePassClaimSecret,
+    getSupportPassDeviceId: function () { return '123e4567-e89b-42d3-a456-426614174000'; },
     openSupportPassDialog: function () {},
     $: function () { return error; },
     passApiRequest: async function (path, body) {
@@ -76,6 +88,48 @@ function createClaimHarness(apiResponse) {
   const functionCode = getSource('async function claimReturnedPass(reference)', 'function handlePassReturnUrl');
   const claimReturnedPass = vm.runInContext(functionCode + '\nclaimReturnedPass;', context);
   return { storage, statusCalls, passCodeDisplays, savedCodes, error, claimReturnedPass };
+}
+
+function createRestoreHarness() {
+  const calls = [];
+  const error = { textContent: '' };
+  const fields = {
+    passRestoreEmail: { value: 'local@example.test' },
+    passRestoreCode: { value: 'ABCDE-12345' }
+  };
+  const context = vm.createContext({
+    $: function (id) { return fields[id] || error; },
+    getSupportPassDeviceId: function () { return '123e4567-e89b-42d3-a456-426614174000'; },
+    passApiRequest: async function (path, body) {
+      calls.push({ path, body });
+      return { token: 'signed-token' };
+    },
+    saveVerifiedPass: async function () { return true; },
+    renderSupportPassForm: function () {},
+    supportPassBody: { insertAdjacentHTML: function () {} }
+  });
+  const functionCode = getSource('async function restoreSupportPass(event)', 'async function claimReturnedPass(reference)');
+  const restoreSupportPass = vm.runInContext(functionCode + '\nrestoreSupportPass;', context);
+  return { calls, error, restoreSupportPass };
+}
+
+function createApiRequestHarness(status, responseBody) {
+  const context = vm.createContext({
+    Date,
+    kvSet: async function () {},
+    kvGet: function () { return 0; },
+    passApiUrl: function (path) { return 'https://example.invalid/' + path; },
+    fetch: async function () {
+      return {
+        ok: status >= 200 && status < 300,
+        status: status,
+        headers: { get: function () { return null; } },
+        json: async function () { return responseBody; }
+      };
+    }
+  });
+  const functionCode = getSource('async function passApiRequest(path, body, method)', 'function passNowMilliseconds');
+  return vm.runInContext(functionCode + '\npassApiRequest;', context);
 }
 
 test('checkout credentials stay paired and individually retryable', function () {
@@ -101,8 +155,10 @@ test('claim checks only its purchase once and leaves pending credentials availab
 
   assert.equal(harness.statusCalls.length, 1);
   assert.equal(harness.statusCalls[0].path, 'status');
+  assert.deepEqual(Object.keys(harness.statusCalls[0].body).sort(), ['claim_secret', 'device_id', 'reference']);
   assert.equal(harness.statusCalls[0].body.reference, 'purchase-one');
   assert.equal(harness.statusCalls[0].body.claim_secret, 'secret-one');
+  assert.equal(harness.statusCalls[0].body.device_id, '123e4567-e89b-42d3-a456-426614174000');
   assert.equal(harness.storage.readPassClaimSecret('purchase-one'), 'secret-one');
   assert.equal(harness.storage.readPassClaimSecret('purchase-two'), 'secret-two');
   assert.match(harness.error.textContent, /No new payment was started/);
@@ -148,23 +204,169 @@ test('claim preserves and displays a returned Pass Code', async function () {
   assert.equal(harness.passCodeDisplays[0].code, 'ABCDE-12345');
 });
 
-test('restore internal errors are reported as service failures, not invalid codes', async function () {
-  const context = vm.createContext({
-    Date,
-    kvSet: async function () {},
-    kvGet: function () { return 0; },
-    passApiUrl: function (path) { return 'https://example.invalid/' + path; },
-    fetch: async function () {
-      return {
-        ok: false,
-        status: 500,
-        headers: { get: function () { return null; } },
-        json: async function () { return { error: 'internal_error' }; }
-      };
-    }
+test('installation device ID is generated once and reused from persistent storage', function () {
+  const localStorage = createLocalStorage();
+  let generated = 0;
+  const getDeviceId = createDeviceIdHelper(localStorage, function () {
+    generated++;
+    return '123e4567-e89b-42d3-a456-426614174000';
   });
-  const functionCode = getSource('async function passApiRequest(path, body, method)', 'function passNowMilliseconds');
-  const passApiRequest = vm.runInContext(functionCode + '\npassApiRequest;', context);
+
+  const first = getDeviceId();
+  const second = getDeviceId();
+
+  assert.equal(first, '123e4567-e89b-42d3-a456-426614174000');
+  assert.equal(second, first);
+  assert.equal(generated, 1);
+  assert.equal(localStorage.getItem('supportPassDeviceId'), first);
+});
+
+test('a failed device ID persistence attempt retries the same ID', function () {
+  const values = new Map();
+  let saveAttempts = 0;
+  let generated = 0;
+  const localStorage = {
+    getItem: function (key) { return values.has(key) ? values.get(key) : null; },
+    setItem: function (key, value) {
+      saveAttempts++;
+      if (saveAttempts === 1) throw new Error('storage unavailable');
+      values.set(key, String(value));
+    }
+  };
+  const getDeviceId = createDeviceIdHelper(localStorage, function () {
+    generated++;
+    return '123e4567-e89b-42d3-a456-426614174000';
+  });
+
+  assert.throws(getDeviceId, /Could not save this installation/);
+  assert.equal(getDeviceId(), '123e4567-e89b-42d3-a456-426614174000');
+  assert.equal(generated, 1);
+});
+
+test('restore sends its email, code, and saved installation device ID', async function () {
+  const harness = createRestoreHarness();
+  await harness.restoreSupportPass({ preventDefault: function () {} });
+
+  assert.equal(harness.calls.length, 1);
+  assert.equal(harness.calls[0].path, 'restore');
+  assert.deepEqual(Object.keys(harness.calls[0].body).sort(), ['code', 'device_id', 'email']);
+  assert.equal(harness.calls[0].body.email, 'local@example.test');
+  assert.equal(harness.calls[0].body.code, 'ABCDE-12345');
+  assert.equal(harness.calls[0].body.device_id, '123e4567-e89b-42d3-a456-426614174000');
+});
+
+test('refresh sends only its saved token and installation device ID', async function () {
+  const calls = [];
+  const context = vm.createContext({
+    KEY_SUPPORT_PASS_TOKEN: 'supportPassToken',
+    navigator: { onLine: true },
+    supportPassRuntime: { payload: { refresh_by: 1 }, refreshing: false },
+    getSupportPassDeviceId: function () { return '123e4567-e89b-42d3-a456-426614174000'; },
+    kvGet: function () { return 'signed-token'; },
+    passNowMilliseconds: function () { return 100000; },
+    passApiRequest: async function (path, body) {
+      calls.push({ path, body });
+      return { token: 'renewed-token' };
+    },
+    saveVerifiedPass: async function () { return true; }
+  });
+  const functionCode = getSource('async function refreshSupportPass(force)', 'async function initializeSupportPass()');
+  const refreshSupportPass = vm.runInContext(functionCode + '\nrefreshSupportPass;', context);
+
+  assert.equal(await refreshSupportPass(true), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, 'status');
+  assert.deepEqual(Object.keys(calls[0].body).sort(), ['device_id', 'token']);
+  assert.equal(calls[0].body.token, 'signed-token');
+  assert.equal(calls[0].body.device_id, '123e4567-e89b-42d3-a456-426614174000');
+});
+
+test('a valid old token is refreshed and only the returned device-bound token activates the pass', async function () {
+  const oldPayload = { exp: 200, refresh_by: 50, plan: '30d' };
+  const newPayload = { exp: 200, refresh_by: 150, plan: '30d', device_id: '123e4567-e89b-42d3-a456-426614174000' };
+  const values = new Map([['supportPassToken', 'old-token']]);
+  const calls = [];
+  const verifiedTokens = [];
+  const runtime = { payload: null, verified: false, refreshRequired: false, refreshFailed: false, refreshError: '', active: false, refreshing: false };
+  const context = vm.createContext({
+    KEY_SUPPORT_PASS_TOKEN: 'supportPassToken',
+    KEY_SUPPORT_PASS_CODE: 'supportPassCode',
+    KEY_SUPPORT_PASS_CLOCK_LOCKED: 'supportPassClockLocked',
+    KEY_LAST_SEEN_ONLINE: 'lastSeenOnline',
+    supportPassRuntime: runtime,
+    navigator: { onLine: true },
+    getSupportPassDeviceId: function () { return '123e4567-e89b-42d3-a456-426614174000'; },
+    kvGet: function (key, fallback) { return values.has(key) ? values.get(key) : fallback; },
+    kvSet: async function (key, value) { values.set(key, value); return true; },
+    verifyPassToken: async function (token) {
+      verifiedTokens.push(token);
+      return token === 'old-token' ? oldPayload : newPayload;
+    },
+    passNowMilliseconds: function () { return 100000; },
+    clockMovedBackwards: function () {},
+    setPassActive: function (active) { runtime.active = active; },
+    firePassChange: function () {},
+    applySettings: function () {},
+    renderAll: function () {},
+    $: function () { return { open: false }; },
+    renderSupportPassForm: function () {},
+    passApiRequest: async function (path, body) {
+      calls.push({ path, body });
+      return { token: 'new-token' };
+    },
+    window: { dispatchEvent: function () {} },
+    CustomEvent: function () {}
+  });
+  const functions = [
+    getSource('async function hasPass()', 'async function passInfo()'),
+    getSource('async function saveVerifiedPass(token, code, onlineValidation)', 'async function refreshSupportPass(force)'),
+    getSource('async function refreshSupportPass(force)', 'async function initializeSupportPass()')
+  ].join('\n');
+  const hasPass = vm.runInContext(functions + '\nhasPass;', context);
+
+  assert.equal(await hasPass(), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, 'status');
+  assert.deepEqual(Object.keys(calls[0].body).sort(), ['device_id', 'token']);
+  assert.equal(calls[0].body.token, 'old-token');
+  assert.equal(calls[0].body.device_id, '123e4567-e89b-42d3-a456-426614174000');
+  assert.ok(verifiedTokens.includes('new-token'));
+  assert.equal(values.get('supportPassToken'), 'new-token');
+  assert.equal(runtime.payload.device_id, '123e4567-e89b-42d3-a456-426614174000');
+  assert.equal(runtime.active, true);
+});
+
+test('a signed token for a different installation is not saved', async function () {
+  const saved = [];
+  const context = vm.createContext({
+    KEY_SUPPORT_PASS_CODE: 'supportPassCode',
+    KEY_SUPPORT_PASS_TOKEN: 'supportPassToken',
+    getSupportPassDeviceId: function () { return '123e4567-e89b-42d3-a456-426614174000'; },
+    verifyPassToken: async function () {
+      return { device_id: '123e4567-e89b-42d3-a456-426614174001', exp: 200 };
+    },
+    passNowMilliseconds: function () { return 100000; },
+    kvSet: async function (key, value) { saved.push({ key, value }); return true; }
+  });
+  const functionCode = getSource('async function saveVerifiedPass(token, code, onlineValidation)', 'async function refreshSupportPass(force)');
+  const saveVerifiedPass = vm.runInContext(functionCode + '\nsaveVerifiedPass;', context);
+
+  assert.equal(await saveVerifiedPass('other-device-token', null, true), false);
+  assert.equal(saved.length, 0);
+});
+
+test('device limit errors explain the restriction without changing device identity', async function () {
+  const passApiRequest = createApiRequestHarness(403, { error: 'device_limit' });
+  await assert.rejects(passApiRequest('status', { reference: 'purchase-one' }), function (error) {
+    assert.match(error.message, /already registered on three devices/);
+    assert.match(error.message, /installation ID will not be changed/);
+    assert.match(error.message, /no new checkout was started/);
+    return true;
+  });
+});
+
+test('restore internal errors are reported as service failures, not invalid codes', async function () {
+  const passApiRequest = createApiRequestHarness(500, { error: 'internal_error' });
 
   await assert.rejects(passApiRequest('restore', { email: 'local@example.test', code: 'ABCDE-12345' }), function (error) {
     assert.match(error.message, /temporarily unavailable/);

@@ -35,6 +35,7 @@ StudyDesk stores app settings, deadlines, folders, and uploaded files in the bro
 - Backup exports include files up to 2 MB each. Larger files remain on the device and are not included in the backup.
 - Backup files are plain JSON; store them somewhere private.
 - Support Pass tokens, Pass Codes, and pass-related email fields are excluded from backups.
+- A random installation ID is stored in localStorage and reused for Support Pass claim, restore, and refresh. The service limits a pass to three devices; clearing or changing this ID will not bypass that limit.
 - Each checkout reference and its claim secret are saved together in localStorage for up to 24 hours, then deleted; they are never included in backups. Saved purchases can be checked individually from Support Pass without starting another payment. If checkout details are missing, do not pay again; contact Support Pass support to reconcile a successful payment.
 - Imported backups are size-limited, validated, and ignore pass-related fields.
 

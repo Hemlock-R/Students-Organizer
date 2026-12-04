@@ -404,6 +404,7 @@
     const KEY_UI = 'ui';                        // which folders were left open
     const KEY_SUPPORT_PASS_TOKEN = 'supportPassToken';
     const KEY_SUPPORT_PASS_CODE = 'supportPassCode';
+    const KEY_SUPPORT_PASS_DEVICE_ID = 'supportPassDeviceId';
     const KEY_LAST_SEEN_ONLINE = 'lastSeenOnline';
     const KEY_SUPPORT_PASS_SERVER_TIME = 'supportPassServerTime';
     const KEY_SUPPORT_PASS_SERVER_LOCAL_TIME = 'supportPassServerLocalTime';
@@ -2359,7 +2360,7 @@
         '<p>If you send feedback, what you type (and your email, if you give one) is submitted through Tally, a third-party form service, and reaches the app owner. Tally handles it under its own privacy policy. Please don\u2019t include anything you wouldn\u2019t want to share.</p>' +
 
         '<h3>Support Pass</h3>' +
-        '<p>If you purchase or restore a Support Pass, your email address and payment reference are sent to the Support Pass service. The service stores and processes pass emails, payment references and expiry dates to issue, restore and validate passes. Your pass token, Pass Code, and local clock-check metadata are stored in IndexedDB on this device. Each checkout reference and its temporary claim secret are stored together in localStorage for up to 24 hours and then deleted; they are not included in backups. Payment details are handled by the payment provider; ' + esc(APP_INFO.NAME) + ' never sees your card or mobile money details.</p>' +
+        '<p>If you purchase or restore a Support Pass, your email address and payment reference are sent to the Support Pass service. The service stores and processes pass emails, payment references and expiry dates to issue, restore and validate passes. Your pass token, Pass Code, and local clock-check metadata are stored in IndexedDB on this device. A random installation ID is stored in localStorage and sent with claim, restore, and refresh requests to bind the pass to this device. Each checkout reference and its temporary claim secret are stored together in localStorage for up to 24 hours and then deleted; they are not included in backups. Payment details are handled by the payment provider; ' + esc(APP_INFO.NAME) + ' never sees your card or mobile money details.</p>' +
 
         '<h3>Installing and offline use</h3>' +
         '<p>If you install the app, your browser keeps a copy of the app\u2019s own files on your device so it can open quickly and work offline. This copy contains no personal information.</p>' +
@@ -2742,10 +2743,48 @@
 
 
     /* Support Pass: local verification and Worker API requests. */
-    const supportPassRuntime = { payload: null, verified: false, refreshRequired: false, refreshFailed: false, active: false, refreshing: false, claiming: false, tab: 'plans' };
+    const supportPassRuntime = { payload: null, verified: false, refreshRequired: false, refreshFailed: false, refreshError: '', active: false, refreshing: false, claiming: false, tab: 'plans' };
     const PASS_CLAIM_KEY_PREFIX = 'claim:';
     const PASS_CLAIM_MAX_AGE_MS = 24 * 60 * 60 * 1000;
     const PASS_CLAIM_MISSING_MESSAGE = 'Saved checkout details for this purchase are unavailable on this device. Do not pay again. If you were charged, contact deskall.gh@gmail.com with your payment receipt for help reconciling it. Use Restore Pass only if you already have a Pass Code.';
+    let supportPassDeviceIdCandidate = null;
+
+    function getSupportPassDeviceId() {
+      let existing;
+      try {
+        existing = localStorage.getItem(KEY_SUPPORT_PASS_DEVICE_ID);
+      } catch (e) {
+        throw new Error('Could not read this installation\u2019s Support Pass device ID. Check browser storage and try again.');
+      }
+      if (existing !== null) {
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(existing)) {
+          supportPassDeviceIdCandidate = existing;
+          return existing;
+        }
+        throw new Error('This installation\u2019s Support Pass device ID is invalid and will not be changed automatically. Contact deskall.gh@gmail.com for help.');
+      }
+      if (!supportPassDeviceIdCandidate) {
+        if (!window.crypto || typeof window.crypto.randomUUID !== 'function') {
+          throw new Error('This browser cannot create a secure Support Pass device ID. Update your browser and try again.');
+        }
+        try {
+          supportPassDeviceIdCandidate = window.crypto.randomUUID();
+        } catch (e) {
+          throw new Error('This browser could not create a secure Support Pass device ID. No request was sent; try again in a supported browser.');
+        }
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(supportPassDeviceIdCandidate)) {
+          supportPassDeviceIdCandidate = null;
+          throw new Error('This browser returned an invalid Support Pass device ID. No request was sent.');
+        }
+      }
+      try {
+        localStorage.setItem(KEY_SUPPORT_PASS_DEVICE_ID, supportPassDeviceIdCandidate);
+        if (localStorage.getItem(KEY_SUPPORT_PASS_DEVICE_ID) !== supportPassDeviceIdCandidate) throw new Error('Device ID persistence failed.');
+      } catch (e) {
+        throw new Error('Could not save this installation\u2019s Support Pass device ID. No request was sent; check browser storage and try again.');
+      }
+      return supportPassDeviceIdCandidate;
+    }
 
     function isValidPassReference(reference) {
       return typeof reference === 'string' && reference.length > 0 && reference.length <= 512 &&
@@ -2906,6 +2945,9 @@
       try { result = await response.json(); } catch (e) { throw new Error('The Support Pass service returned an unreadable response.'); }
       if (!response.ok) {
         const errorCode = result && typeof result.error === 'string' ? result.error : '';
+        if (response.status === 403 && errorCode === 'device_limit') {
+          throw new Error('This Support Pass is already registered on three devices. This installation ID will not be changed and no new checkout was started. Contact deskall.gh@gmail.com for help managing your devices.');
+        }
         if (response.status >= 500 || errorCode === 'internal_error') {
           const message = path === 'restore' ?
             'The restore service is temporarily unavailable. Your Pass Code has not been determined invalid. Please try again later or contact deskall.gh@gmail.com.' :
@@ -2967,9 +3009,36 @@
         setPassActive(false);
         return false;
       }
+      let deviceId;
+      try {
+        deviceId = getSupportPassDeviceId();
+      } catch (e) {
+        supportPassRuntime.payload = null;
+        supportPassRuntime.verified = false;
+        supportPassRuntime.refreshRequired = true;
+        supportPassRuntime.refreshFailed = true;
+        supportPassRuntime.refreshError = e.message;
+        setPassActive(false);
+        return false;
+      }
       let payload = await verifyPassToken(token);
       supportPassRuntime.payload = payload;
       supportPassRuntime.verified = !!payload;
+      if (payload && payload.device_id === undefined) {
+        supportPassRuntime.refreshRequired = true;
+        await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, true);
+        if (navigator.onLine) await refreshSupportPass(true);
+        payload = supportPassRuntime.payload;
+        if (!payload || payload.device_id !== deviceId) payload = null;
+      } else if (payload && payload.device_id !== deviceId) {
+        supportPassRuntime.payload = null;
+        supportPassRuntime.verified = false;
+        supportPassRuntime.refreshRequired = true;
+        supportPassRuntime.refreshFailed = true;
+        supportPassRuntime.refreshError = 'This Support Pass is registered to a different installation. Use Restore Pass with your Pass Code on this device.';
+        await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, true);
+        payload = null;
+      }
       if (payload && (supportPassRuntime.refreshRequired || passNowMilliseconds() / 1000 > Number(payload.refresh_by))) {
         supportPassRuntime.refreshRequired = true;
         await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, true);
@@ -3039,13 +3108,15 @@
 
     async function saveVerifiedPass(token, code, onlineValidation) {
       const payload = await verifyPassToken(token);
-      if (!payload || Number(payload.exp) <= passNowMilliseconds() / 1000) return false;
+      if (!payload || payload.device_id !== getSupportPassDeviceId() ||
+          Number(payload.exp) <= passNowMilliseconds() / 1000) return false;
       if (code && !(await kvSet(KEY_SUPPORT_PASS_CODE, String(code)))) return false;
       if (!(await kvSet(KEY_SUPPORT_PASS_TOKEN, token))) return false;
       const wasActive = supportPassRuntime.active;
       supportPassRuntime.payload = payload;
       supportPassRuntime.verified = true;
       supportPassRuntime.refreshFailed = false;
+      supportPassRuntime.refreshError = '';
       if (onlineValidation) {
         supportPassRuntime.refreshRequired = false;
         await kvSet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
@@ -3064,16 +3135,19 @@
       if (!token) return false;
       supportPassRuntime.refreshing = true;
       try {
-        const result = await passApiRequest('status', { token: token });
+        const result = await passApiRequest('status', { token: token, device_id: getSupportPassDeviceId() });
         if (result.token) {
           const renewed = await saveVerifiedPass(result.token, null, true);
           supportPassRuntime.refreshFailed = !renewed;
           return renewed;
         }
         supportPassRuntime.refreshFailed = true;
+        supportPassRuntime.refreshError = 'The Support Pass service did not return a refreshed pass. Connect to the internet and try again.';
         return false;
       } catch (e) {
         supportPassRuntime.refreshFailed = true;
+        supportPassRuntime.refreshError = e.message || 'Could not refresh the Support Pass.';
+        if ($('supportPassDialog').open) renderSupportPassForm(supportPassRuntime.tab);
         return false;
       } finally {
         supportPassRuntime.refreshing = false;
@@ -3082,6 +3156,7 @@
 
     async function initializeSupportPass() {
       await kvDelete('supportPassPublicKey');
+      getSupportPassDeviceId();
       supportPassRuntime.refreshRequired = !!kvGet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
       await hasPass();
     }
@@ -3126,7 +3201,7 @@
       const hasStoredPass = !!kvGet(KEY_SUPPORT_PASS_TOKEN, '') || !!passCode;
       const pendingReferences = readPendingPassClaimReferences();
       const refreshNotice = !active && (supportPassRuntime.refreshRequired || supportPassRuntime.refreshFailed) ?
-        '<p class="small-print" role="status">Connect to the internet to refresh and verify your Support Pass.</p>' : '';
+        '<p class="small-print" role="status">' + esc(supportPassRuntime.refreshError || 'Connect to the internet to refresh and verify your Support Pass.') + '</p>' : '';
       const pendingClaimNotice = pendingReferences.length ?
         '<p class="small-print" role="status">Check each saved purchase separately. Retrying does not start another payment.</p>' +
         pendingReferences.map(function (reference, index) {
@@ -3253,7 +3328,7 @@
       }
       try {
         error.textContent = '';
-        const result = await passApiRequest('restore', { email: email, code: code });
+        const result = await passApiRequest('restore', { email: email, code: code, device_id: getSupportPassDeviceId() });
         if (!result.token || !(await saveVerifiedPass(result.token, code, true))) throw new Error('The pass could not be verified or saved. Check your details and try again.');
         renderSupportPassForm('plans');
         $('supportPassBody').insertAdjacentHTML('afterbegin', '<p class="small-print" role="status">Your Support Pass has been restored on this device.</p>');
@@ -3278,7 +3353,7 @@
       const claimError = $('supportPassError');
       if (claimError) claimError.textContent = 'Checking your payment and activating your Support Pass...';
       try {
-        const result = await passApiRequest('status', { reference: reference, claim_secret: claimSecret });
+        const result = await passApiRequest('status', { reference: reference, claim_secret: claimSecret, device_id: getSupportPassDeviceId() });
         if (!result || result.pending || !result.token) {
           throw new Error('Your payment has not been confirmed yet. No new payment was started. The details for this purchase are saved on this device so you can check it again later. If you were charged and still need help, contact deskall.gh@gmail.com with your payment receipt.');
         }
@@ -3862,7 +3937,7 @@
       maybeShowWelcome();
       maybeShowGradesAnnouncement();
       scheduleBackupBanner();
-      initializeSupportPass().catch(function () { toast('Could not verify the Support Pass.'); });
+      initializeSupportPass().catch(function (error) { toast(error.message || 'Could not verify the Support Pass.'); });
       handlePassReturnUrl();
       setInterval(tickClassCountdowns, 1000);   // live class countdowns
       setInterval(tickWidgets, 1000);   // Keep widgets updated.
