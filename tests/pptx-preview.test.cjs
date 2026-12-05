@@ -18,7 +18,7 @@ test('PPTX files are recognized case-insensitively and no longer marked download
 });
 
 test('other office file formats remain download-only', function () {
-  assert.equal(helpers.downloadOnlyKind('Legacy-Slides.ppt'), 'PowerPoint');
+  assert.equal(helpers.downloadOnlyKind('Legacy-Slides.ppt'), '');
   assert.equal(helpers.downloadOnlyKind('Notes.docx'), 'Word');
   assert.equal(helpers.downloadOnlyKind('Grades.xlsx'), 'Excel');
 });

@@ -257,10 +257,23 @@ data-error="true"
     <div class="dlg">
       <h2 id="viewerTitle">File</h2>
       <div id="viewerMeta" class="sub" style="color:var(--text-muted)"></div>
+      <div id="pptxPreviewUsage" class="viewer-preview-count" role="status" hidden></div>
       <div class="viewer-body" id="viewerBody"></div>
       <div class="dlg-actions">
         <span id="viewerDownload"></span>
         <button type="button" class="btn btn-ghost" data-action="close-dialog">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Free PowerPoint preview limit -->
+  <dialog id="pptxPreviewLimitDialog" aria-labelledby="pptxPreviewLimitTitle">
+    <div class="dlg">
+      <h2 id="pptxPreviewLimitTitle">Free PowerPoint previews</h2>
+      <p>You've used your free PowerPoint previews. Download this file to open it in PowerPoint, or get the Support Pass to open unlimited PowerPoint files here.</p>
+      <div class="dlg-actions">
+        <button type="button" class="btn btn-ghost" data-action="pptx-limit-download">Download</button>
+        <button type="button" class="btn" data-action="pptx-limit-get-pass">Get Pass</button>
       </div>
     </div>
   </dialog>

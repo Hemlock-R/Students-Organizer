@@ -20,6 +20,7 @@ const defaultSettings = {
   name: '',
   askedName: false,
   widgets: [],
+  pptxPreviewedFileIds: [],
   extraTasks: ['Default weekly task'],
   gradingScale: [{ letter: 'A', minimum: 90, points: 4 }]
 };
@@ -136,6 +137,7 @@ test('empty hidden-feature values are omitted from backups without dropping save
   assert.equal(Object.prototype.hasOwnProperty.call(emptyBackup.settings, 'extraTasks'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(emptyBackup.settings, 'customTheme'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(emptyBackup.settings, 'widgets'), false);
+  assert.deepEqual(Array.from(emptyBackup.settings.pptxPreviewedFileIds), []);
   assert.equal(Object.prototype.hasOwnProperty.call(emptyBackup.folders[0], 'credits'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(emptyBackup.folders[0], 'gradeParts'), false);
 
@@ -154,7 +156,8 @@ test('empty hidden-feature values are omitted from backups without dropping save
       gradingScale: [{ letter: 'B', minimum: 75, points: 3 }],
       extraTasks: ['Custom task'],
       customTheme: 'ocean',
-      widgets: ['focus', 'clock', 'today']
+      widgets: ['focus', 'clock', 'today'],
+      pptxPreviewedFileIds: ['opened-pptx-id']
     }
   };
   const savedBackup = createBackupState(savedState);
@@ -165,6 +168,7 @@ test('empty hidden-feature values are omitted from backups without dropping save
   assert.deepEqual(Array.from(savedBackup.settings.extraTasks), ['Custom task']);
   assert.equal(savedBackup.settings.customTheme, 'ocean');
   assert.deepEqual(Array.from(savedBackup.settings.widgets), ['focus', 'clock', 'today']);
+  assert.deepEqual(Array.from(savedBackup.settings.pptxPreviewedFileIds), ['opened-pptx-id']);
   assert.equal(savedState.folders[0].gradeParts.length, 1);
 });
 
@@ -205,17 +209,18 @@ test('older backups without launch-only fields still validate and normalize with
   assert.equal(restored.folders[0].gradeParts.length, 0);
   assert.equal(restored.folders[0].credits, '');
   assert.equal(restored.settings.extraTasks[0], 'Default weekly task');
+  assert.deepEqual(Array.from(restored.settings.pptxPreviewedFileIds), []);
+
+  const restoredWithPreviewHistory = normalizeState(Object.assign({}, oldBackup, {
+    settings: { pptxPreviewedFileIds: ['opened-id', 'opened-id', '', 'another-id'] }
+  }));
+  assert.deepEqual(Array.from(restoredWithPreviewHistory.settings.pptxPreviewedFileIds), ['opened-id', 'another-id']);
 });
 
 test('privacy copy covers provider-handled purchases and pass restoration', function () {
   const privacy = getSource('function privacyHTML()', '/* Saves your data to a .json backup file');
   assert.match(privacy, /purchases are handled by the payment provider/i);
   assert.match(privacy, /email address and the pass details needed to restore/i);
-});
-
-test('hidden grades do not appear in the Support Pass benefits list', function () {
-  const passForm = getSource('function renderSupportPassForm(tab, error, featureName)', 'function confirmRemoveSupportPass()');
-  assert.match(passForm, /LAUNCH\.grades \|\| feature\.name !== 'PDF grade report'/);
 });
 
 test('launch prompts wait for alerts and dialogs, then present ask-name before install help', function () {

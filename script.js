@@ -62,9 +62,9 @@
       y: 'uErJe3fHoa68xL5R00o5mPhC5LvhHRKAyhYP3pOAbvE',
       ext: true
     });
+    const FREE_PPTX_PREVIEWS = 10;
     const PASS_FEATURES = [
-      { name: 'PDF grade report', available: true },
-      { name: 'Exam-week planner', available: false },
+      { name: 'Open unlimited PowerPoint files in the app', available: true },
       { name: 'Supporter badge', available: true }
     ];
 
@@ -98,6 +98,7 @@
       weekStartsMonday: APP_SETTINGS.WEEK_STARTS_ON_MONDAY,
       defaultTime: APP_SETTINGS.DEFAULT_DUE_TIME,
       extraTasks: APP_SETTINGS.EXTRA_WEEKLY_TASKS.slice(),
+      pptxPreviewedFileIds: [],
       gradingScale: [
         { letter: 'A+', minimum: 80, points: 4 },
         { letter: 'A-', minimum: 75, points: 3.5 },
@@ -119,6 +120,8 @@
     const blobUrls = {};               // temporary preview links for the file viewer (fileId -> url)
     let activePptxViewer = null;
     let pptxRenderRequest = 0;
+    let activeViewerPptxFileId = null;
+    let pptxLimitFileId = null;
     let db = null;                     // the open IndexedDB database (null if the browser blocks it)
     const kvCache = {};                // a copy of every small saved value so the app can read it instantly
     let storageWorks = true;           // flips to false if IndexedDB can't be used
@@ -215,7 +218,6 @@
     /* Returns the office-file type that requires downloading, if any. */
     function downloadOnlyKind(name) {
       const ext = (String(name).split('.').pop() || '').toLowerCase();
-      if (/^(ppt|pps|ppsx|odp|key)$/.test(ext)) return 'PowerPoint';
       if (/^(doc|docx|odt|rtf)$/.test(ext)) return 'Word';
       if (/^(xls|xlsx|ods)$/.test(ext)) return 'Excel';
       return '';
@@ -228,10 +230,6 @@
     /* Viewer message for files that cannot be previewed. */
     function noPreviewNote(name) {
       const kind = downloadOnlyKind(name);
-      if (kind === 'PowerPoint') {
-        return '<div class="viewer-note"><strong>PowerPoint slides can\u2019t be previewed here.</strong><br>Tap Download to open them in PowerPoint, or save them as a PDF to read them inside StudyDesk.' +
-          '<br><small>PowerPoint: File \u2192 Export \u2192 PDF. Google Slides: File \u2192 Download \u2192 PDF.</small></div>';
-      }
       if (kind) {
         return '<div class="viewer-note"><strong>' + kind + ' files can\u2019t be previewed here.</strong><br>Tap Download to open it in another app, or save it as a PDF to read it inside StudyDesk.</div>';
       }
@@ -732,6 +730,10 @@
       set.extraTasks = (Array.isArray(set.extraTasks) ? set.extraTasks : DEFAULT_SETTINGS.extraTasks)
         .filter(function (task) { return typeof task === 'string'; })
         .slice(0, 10).map(function (task) { return task.trim().slice(0, 90); }).filter(Boolean);
+      set.pptxPreviewedFileIds = (Array.isArray(set.pptxPreviewedFileIds) ? set.pptxPreviewedFileIds : [])
+        .filter(function (id, index, ids) {
+          return typeof id === 'string' && id.length > 0 && id.length <= 128 && ids.indexOf(id) === index;
+        });
       set.gradingScale = (Array.isArray(set.gradingScale) ? set.gradingScale : DEFAULT_SETTINGS.gradingScale).filter(function (row) {
         return row && typeof row.letter === 'string';
       }).map(function (row) {
@@ -1237,7 +1239,7 @@
       html += '<div class="dropzone" data-action="pick-files" tabindex="0" role="button" aria-label="Upload files to ' + esc(folderPath(f.id)) + '">' +
         icon('upload') + '<strong>Drop files here or click to choose</strong>' +
         '<span>They will be added to ' + esc(folderPath(f.id)) + '</span>' +
-            '<span class="dz-tip">Tip: PDFs, PPTX slides, images and text open inside the app. Other PowerPoint, Word and Excel files are download-only.</span></div>';
+            '<span class="dz-tip">Tip: PDFs, PPTX slides, images and text open inside the app. Word and Excel files are download-only.</span></div>';
 
       if (!files.length) {
         html += '<div class="empty" style="margin-top:14px"><strong>No files in this folder yet</strong>' + (subs.length ? 'Open a subfolder above, or upload here.' : 'Upload lecture slides, notes, or readings.') + '</div>';
@@ -1337,6 +1339,64 @@
         activePptxViewer.destroy();
         activePptxViewer = null;
       }
+      activeViewerPptxFileId = null;
+      $('pptxPreviewUsage').hidden = true;
+    }
+
+    function registerPptxPreview(fileId, passActive) {
+      const openedIds = state.settings.pptxPreviewedFileIds;
+      if (openedIds.indexOf(fileId) !== -1) return true;
+      if (!passActive && openedIds.length >= FREE_PPTX_PREVIEWS) return false;
+      // Re-importing a file creates a new ID and may reset its count; this is accepted.
+      openedIds.push(fileId);
+      saveState();
+      return true;
+    }
+
+    function fileObjectUrl(file, blob) {
+      if (!blobUrls[file.id]) {
+        const type = guessMime(file, blob);
+        blobUrls[file.id] = URL.createObjectURL(type ? new Blob([blob], { type: type }) : blob);
+      }
+      return blobUrls[file.id];
+    }
+
+    function updatePptxPreviewUsage() {
+      const usage = $('pptxPreviewUsage');
+      const file = activeViewerPptxFileId && state.files.find(function (item) { return item.id === activeViewerPptxFileId; });
+      if (!file || !isPptxFile(file.name) || supportPassRuntime.active) {
+        usage.hidden = true;
+        return;
+      }
+      usage.textContent = 'Free previews: ' + state.settings.pptxPreviewedFileIds.length + ' of ' + FREE_PPTX_PREVIEWS + ' used';
+      usage.hidden = false;
+    }
+
+    function downloadPptxFromLimit() {
+      const file = state.files.find(function (item) { return item.id === pptxLimitFileId; });
+      const url = pptxLimitFileId && blobUrls[pptxLimitFileId];
+      if (!file || !url) {
+        toast('Re-add this file to download it.');
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = file.name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      $('pptxPreviewLimitDialog').close();
+    }
+
+    async function getPptxPreviewPass() {
+      const fileId = pptxLimitFileId;
+      $('pptxPreviewLimitDialog').close();
+      try {
+        if (await window.requirePass('PowerPoint viewer') && fileId) openFileViewer(fileId);
+      } catch (error) {
+        console.error('StudyDesk could not verify the Support Pass for PowerPoint preview.', error);
+        toast('Could not verify the Support Pass. Try again.');
+      }
     }
 
     async function renderPptxPreview(blob, body, requestId) {
@@ -1358,9 +1418,35 @@
     }
 
     /* Opens a saved file in the viewer when its type is supported. */
-    function openFileViewer(id) {
+    async function openFileViewer(id) {
       const f = state.files.find(function (x) { return x.id === id; });
       if (!f) return;
+      let pptxBlob = null;
+      if (isPptxFile(f.name) && state.settings.pptxPreviewedFileIds.indexOf(id) === -1) {
+        try {
+          pptxBlob = await getFileBlob(id);
+        } catch (error) {
+          console.error('StudyDesk could not read this PowerPoint file.', error);
+          toast('Could not read this PowerPoint file. Try again.');
+          return;
+        }
+        if (pptxBlob) {
+          let passActive;
+          try {
+            passActive = await hasPass();
+          } catch (error) {
+            console.error('StudyDesk could not verify the Support Pass for PowerPoint preview.', error);
+            toast('Could not verify the Support Pass. Try again.');
+            return;
+          }
+          if (!registerPptxPreview(id, passActive)) {
+            fileObjectUrl(f, pptxBlob);
+            pptxLimitFileId = id;
+            $('pptxPreviewLimitDialog').showModal();
+            return;
+          }
+        }
+      }
       disposePptxViewer();
       const requestId = pptxRenderRequest;
       $('viewerTitle').textContent = f.name;
@@ -1369,9 +1455,11 @@
       const dl = $('viewerDownload');
       dl.innerHTML = '';
       body.innerHTML = '<div class="viewer-note">Loading\u2026</div>';
+      activeViewerPptxFileId = isPptxFile(f.name) ? id : null;
       $('viewerDialog').showModal();
+      updatePptxPreviewUsage();
 
-      getFileBlob(id).then(function (blob) {
+      (pptxBlob ? Promise.resolve(pptxBlob) : getFileBlob(id)).then(function (blob) {
         if (requestId !== pptxRenderRequest) return;
         if (!blob) {
           body.innerHTML = '<div class="viewer-note">Re-add this file to open it.</div>';
@@ -1379,8 +1467,7 @@
         }
         const type = guessMime(f, blob);
         /* Set the MIME type so the browser can preview the file. */
-        if (!blobUrls[id]) blobUrls[id] = URL.createObjectURL(type ? new Blob([blob], { type: type }) : blob);
-        const src = blobUrls[id];
+        const src = fileObjectUrl(f, blob);
         const previewable = /^(image|video|audio)\//.test(type) || type === 'application/pdf';
         dl.innerHTML = (previewable ? '<a class="btn btn-ghost" target="_blank" rel="noopener" href="' + esc(src) + '">Open</a> ' : '') +
           '<a class="btn btn-ghost" download="' + esc(f.name) + '" href="' + esc(src) + '">Download</a>';
@@ -1791,6 +1878,8 @@
         case 'add-deadline': openDeadlineModal({ date: todayStr() }); break;
         case 'add-on-day': openDeadlineModal({ date: el.dataset.date }); break;
         case 'view-deadline': openViewDialog(id); break;
+        case 'pptx-limit-download': downloadPptxFromLimit(); break;
+        case 'pptx-limit-get-pass': getPptxPreviewPass(); break;
         case 'edit-deadline':
           if ($('viewDialog').open) $('viewDialog').close();   // Edit lives inside the view pop-up
           openDeadlineModal({ id: id });
@@ -1916,6 +2005,7 @@
       e.target.value = '';   // lets you pick the same file again later
     });
     $('viewerDialog').addEventListener('close', disposePptxViewer);
+    $('pptxPreviewLimitDialog').addEventListener('close', function () { pptxLimitFileId = null; });
 
     /* Drag-and-drop: highlight the box and accept dropped files. */
     document.addEventListener('dragover', function (e) {
@@ -3125,6 +3215,7 @@
     }
 
     window.addEventListener('passchange', renderSupportPassExpiry);
+    window.addEventListener('passchange', updatePptxPreviewUsage);
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible') {
         renderSupportPassExpiry();
@@ -3378,9 +3469,7 @@
         '<div class="install-hero"><span class="fold-tile big" style="--c:#2f6fed">' + icon('check') + '</span><h2 id="supportPassTitle">' + (active || featureName ? 'Manage Support Pass' : 'Support Pass') + '</h2></div>' +
         refreshNotice + passSummary + pendingClaimNotice +
         '<p style="color:var(--text-muted)">Unlock these benefits with a time-limited pass:</p>' +
-        '<ul class="pass-unlocks">' + PASS_FEATURES.filter(function (feature) {
-          return LAUNCH.grades || feature.name !== 'PDF grade report';
-        }).map(function (feature) {
+        '<ul class="pass-unlocks">' + PASS_FEATURES.map(function (feature) {
           return '<li>' + esc(feature.name) + (feature.available ? '' : ' <span class="pass-coming-soon">Coming soon</span>') + '</li>';
         }).join('') + '</ul>' +
         '<div class="tabs" role="tablist" aria-label="Support Pass options">' +

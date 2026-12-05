@@ -408,12 +408,16 @@ test('pass expiry refreshes on pass changes, foregrounding, and local midnight',
     expiryElement,
     supportPassExpiryTimer: null,
     supportPassRuntime: { payload: { exp: (now + 90 * 60 * 1000) / 1000 } },
+    updatePptxPreviewUsage: function () {},
     document: {
       visibilityState: 'hidden',
       addEventListener: function (name, callback) { documentListeners[name] = callback; }
     },
     window: {
-      addEventListener: function (name, callback) { windowListeners[name] = callback; },
+      addEventListener: function (name, callback) {
+        if (!windowListeners[name]) windowListeners[name] = [];
+        windowListeners[name].push(callback);
+      },
       clearTimeout: function () {},
       setTimeout: function (callback, delay) {
         timers.push({ callback, delay });
@@ -430,7 +434,7 @@ test('pass expiry refreshes on pass changes, foregrounding, and local midnight',
     '({ windowListeners: windowListeners, documentListeners: documentListeners, timers: timers, expiryElement: expiryElement })'
   ].join('\n'), context);
 
-  harness.windowListeners.passchange();
+  harness.windowListeners.passchange.forEach(function (listener) { listener(); });
   assert.match(expiryElement.textContent, /2 hours left$/);
 
   harness.documentListeners.visibilitychange();
@@ -444,20 +448,18 @@ test('pass expiry refreshes on pass changes, foregrounding, and local midnight',
   assert.equal(harness.timers.length, 2);
 });
 
-test('Support Pass benefits are sourced from available feature entries', function () {
+test('Support Pass benefits list only the shipped PowerPoint preview and badge features', function () {
   const featureCode = getSource('const PASS_FEATURES = [', 'const CUSTOM_THEMES =') + '\nPASS_FEATURES;';
   const features = JSON.parse(JSON.stringify(vm.runInNewContext(featureCode)));
-  const planner = features.find(function (feature) { return feature.name === 'Exam-week planner'; });
-  const supporterBadge = features.find(function (feature) { return feature.name === 'Supporter badge'; });
+  const featureNames = features.map(function (feature) { return feature.name; });
   const passForm = getSource('function renderSupportPassForm(tab, error, featureName)', 'function confirmRemoveSupportPass()');
   const themeAction = getSource("case 'custom-theme':", "case 'goto-widgets':");
   const applySettings = getSource('function applySettings()', 'function saveSetting(key, val)');
 
-  assert.equal(planner.available, false);
-  assert.equal(supporterBadge.available, true);
-  assert.match(passForm, /PASS_FEATURES\.filter[\s\S]*\.map/);
+  assert.deepEqual(featureNames, ['Open unlimited PowerPoint files in the app', 'Supporter badge']);
+  assert.ok(features.every(function (feature) { return feature.available; }));
+  assert.match(passForm, /PASS_FEATURES\.map/);
   assert.match(passForm, /Coming soon/);
-  assert.doesNotMatch(passForm, /Founding Supporter badge/);
   assert.doesNotMatch(themeAction, /requirePass/);
   assert.doesNotMatch(applySettings, /supportPassRuntime\.active/);
 });
