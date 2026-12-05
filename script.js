@@ -158,6 +158,38 @@
     /* Makes a short random ID for new folders, files and deadlines. */
     function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
+    function track(name, data) {
+      try {
+        window.umami?.track(name, data);
+      } catch (error) {
+        console.warn('StudyDesk analytics event failed.', error);
+      }
+    }
+
+    function trackFirstItemAdded() {
+      try {
+        if (window.localStorage.getItem(KEY_ANALYTICS_FIRST_ITEM_ADDED) === '1') return;
+        window.localStorage.setItem(KEY_ANALYTICS_FIRST_ITEM_ADDED, '1');
+      } catch (error) {
+        console.warn('StudyDesk could not save its first-item analytics flag.', error);
+        return;
+      }
+      track('first_item_added');
+    }
+
+    function analyticsFileType(file) {
+      const name = String(file.name || '').toLowerCase();
+      const type = String(file.type || '').toLowerCase();
+      if (type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
+      if (type === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' || name.endsWith('.pptx')) return 'pptx';
+      if (/^image\//.test(type) || /\.(avif|bmp|gif|jpe?g|png|svg|webp|heic|tiff?)$/.test(name)) return 'image';
+      return 'other';
+    }
+
+    function analyticsPassPlan(plan) {
+      return plan === '30d' || plan === '90d' ? plan : 'other';
+    }
+
     /* Escapes user text before adding it to HTML. */
     function esc(s) {
       return String(s).replace(/[&<>"']/g, function (c) {
@@ -435,6 +467,7 @@
     const KEY_NOTE = 'note';                    // the Quick note widget text
     const KEY_INSTALL = 'installDismissed';     // when "Install app" was last dismissed
     const KEY_INSTALLED = 'appInstalled';       // true once the browser reported the app was installed (hides the Install button)
+    const KEY_ANALYTICS_FIRST_ITEM_ADDED = 'studydesk.analytics.firstItemAdded';
 
     /* Legacy localStorage keys used during migration. */
     const LEGACY_KEYS = {
@@ -1274,6 +1307,8 @@
       })).then(function (recs) {
         recs.forEach(function (r) { state.files.push(r); });
         saveState();
+        recs.forEach(function (r) { track('file_added', { type: analyticsFileType(r) }); });
+        if (recs.length) trackFirstItemAdded();
         const unsaved = recs.filter(function (r) { return !r.stored; }).length;
             const noPreview = recs.filter(function (r) { return downloadOnlyKind(r.name); });
         if (unsaved) toast(unsaved + (unsaved === 1 ? ' file' : ' files') + ' couldn\u2019t be saved on this device and will only last until you close the page.');
@@ -1465,6 +1500,7 @@
           body.innerHTML = '<div class="viewer-note">Re-add this file to open it.</div>';
           return;
         }
+        track('file_opened', { type: analyticsFileType(f) });
         const type = guessMime(f, blob);
         /* Set the MIME type so the browser can preview the file. */
         const src = fileObjectUrl(f, blob);
@@ -1729,6 +1765,7 @@
     /* Validates and saves the deadline form. */
     function saveDeadline(e) {
       e.preventDefault();
+      const wasEditing = !!ui.editingId;
       const title = $('dlTitle').value.trim();
       const date = $('dlDate').value;
       const err = $('dlError');
@@ -1746,6 +1783,8 @@
       const dd = parseDateStr(date);
       ui.cal.y = dd.getFullYear(); ui.cal.m = dd.getMonth();
       saveState();
+      track('deadline_saved');
+      if (!wasEditing) trackFirstItemAdded();
       $('deadlineDialog').close();
       renderAll();
       toast(ui.editingId ? 'Deadline updated' : 'Deadline added');
@@ -1982,13 +2021,6 @@
         case 'reset-all': resetAll(); break;
       }
 
-      if (window.umami && typeof window.umami.track === 'function') {
-        if (action === 'add-deadline') {
-          window.umami.track('click-add-deadline');
-        } else if (action === 'export-backup' || action === 'backup-export') {
-          window.umami.track('click-export-backup');
-        }
-      }
     });
 
     /* Lets keyboard users press Enter or Space on calendar days and the upload box. */
@@ -2535,7 +2567,8 @@
         '<ul><li>No sign-up or personal accounts.</li><li>No advertising.</li><li>No server-side copy of your course data or files.</li></ul>' +
 
         '<h3>Analytics</h3>' +
-        '<p>' + esc(APP_INFO.NAME) + ' loads the Umami Cloud analytics script to measure page usage, performance and errors, and count clicks on Add deadline and Export backup. These button events send action names only, not form values or file names. Metrics are sent to Umami. See <a href="https://umami.is/privacy" target="_blank" rel="noopener noreferrer">Umami\u2019s privacy policy</a>.</p>' +
+        '<p>' + esc(APP_INFO.NAME) + ' uses Umami to measure page usage, performance and errors, and count anonymous actions. Custom events send only action names and broad file-type or plan categories, never names, emails, course or file names, codes, tokens, or anything you write. See <a href="https://umami.is/privacy" target="_blank" rel="noopener noreferrer">Umami\u2019s privacy policy</a>.</p>' +
+        '<p>We count anonymous actions, such as adding a deadline, never what you write.</p>' +
 
         '<h3>Feedback form</h3>' +
         '<p>If you send feedback, what you type (and your email, if you give one) is submitted through Tally, a third-party form service, and reaches the app owner. Tally handles it under its own privacy policy. Please don\u2019t include anything you wouldn\u2019t want to share.</p>' +
@@ -2658,6 +2691,7 @@
       document.body.appendChild(a);
       a.click();
       a.remove();
+      track('backup_exported');
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
       if (LAUNCH.promoBanners) kvSet(KEY_LAST_BACKUP, Date.now());
       hideBackupBanner();
@@ -2891,6 +2925,7 @@
         deferredInstallPrompt = null;
         installHelpPending = false;
         kvSet(KEY_INSTALLED, true);                 // remember it, so the Install button disappears for good
+        track('app_installed');
         if ($('installDialog').open) $('installDialog').close();
         updateInstallButton();                      // hides the header button right away
         if (ui.view === 'settings') renderSettings();
@@ -3404,8 +3439,10 @@
 
     /* Opens the plans and restore forms in the Support Pass dialog. */
     function openSupportPassDialog(tab, featureName) {
+      const wasOpen = $('supportPassDialog').open;
       renderSupportPassForm(tab || 'plans', '', featureName);
       if (!$('supportPassDialog').open) $('supportPassDialog').showModal();
+      if (!wasOpen) track('pass_screen_opened');
     }
 
     function formatPassExpiry(expiresAt) {
@@ -3560,6 +3597,7 @@
         if (!savePassClaimSecret(reference, result.claim_secret)) {
           throw new Error('Checkout was not opened because this device could not save the purchase activation details. No payment has been started. Try again later or contact deskall.gh@gmail.com for help.');
         }
+        track('checkout_started', { plan: analyticsPassPlan(plan) });
         window.location.assign(authorization.href);
       } catch (e) {
         error.textContent = e.message || 'Could not start checkout. Please try again.';
@@ -3585,6 +3623,7 @@
         error.textContent = '';
         const result = await passApiRequest('restore', { email: email, code: code, device_id: getSupportPassDeviceId() });
         if (!result.token || !(await saveVerifiedPass(result.token, code, true))) throw new Error('The pass could not be verified or saved. Check your details and try again.');
+        track('pass_activated', { plan: analyticsPassPlan(supportPassRuntime.payload.plan) });
         renderSupportPassForm('plans');
         $('supportPassBody').insertAdjacentHTML('afterbegin', '<p class="small-print" role="status">Your Support Pass has been restored on this device.</p>');
       } catch (e) {
@@ -3613,6 +3652,7 @@
           throw new Error('Your payment has not been confirmed yet. No new payment was started. The details for this purchase are saved on this device so you can check it again later. If you were charged and still need help, contact deskall.gh@gmail.com with your payment receipt.');
         }
         if (!(await saveVerifiedPass(result.token, result.code || null, true))) throw new Error('The returned pass could not be verified or saved.');
+        track('pass_activated', { plan: analyticsPassPlan(supportPassRuntime.payload.plan) });
         showPassCode(result.code || null, result.plan, result.expiresAt);
         const secretDeleted = deletePassClaimSecret(reference);
         removePassReturnParameters();
@@ -4009,6 +4049,8 @@
       const dayNums = days.map(function (d) { return d.day; });
       ui.ttDay = dayNums.indexOf(ui.ttDay) > -1 ? ui.ttDay : dayNums[0];
       saveState();
+      track('class_saved');
+      if (!wasEditing) trackFirstItemAdded();
       $('timetableDialog').close();
       renderAll();
       toast(wasEditing ? 'Class updated' : (days.length > 1 ? 'Class added on ' + days.length + ' days' : 'Class added'));
@@ -4105,9 +4147,10 @@
         'Due: ' + fullDate + (d.time ? ' at ' + formatTime(d.time) : '') + '\n\n' +
         'Tracked with ' + APP_INFO.NAME + '\n' + window.location.origin;
       if (navigator.share) {
-        navigator.share({ title: d.title, text: text }).catch(function (err) {
-          if (!err || err.name !== 'AbortError') copyShareText(text);   // closing the share sheet is not an error
-        });
+        navigator.share({ title: d.title, text: text }).then(
+          function () { track('deadline_shared'); },
+          function (err) { if (!err || err.name !== 'AbortError') copyShareText(text); }
+        );
         return;
       }
       copyShareText(text);
@@ -4117,7 +4160,10 @@
     function copyShareText(text) {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(
-          function () { toast('Copied \u2014 ready to paste in WhatsApp!'); },
+          function () {
+            track('deadline_shared');
+            toast('Copied \u2014 ready to paste in WhatsApp!');
+          },
           function () { toast('Couldn\u2019t copy. Please try again.'); }
         );
       } else {

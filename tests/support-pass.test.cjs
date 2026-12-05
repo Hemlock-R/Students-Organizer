@@ -59,9 +59,12 @@ function createClaimHarness(apiResponse) {
   const statusCalls = [];
   const passCodeDisplays = [];
   const savedCodes = [];
+  const trackedEvents = [];
   const error = { textContent: '' };
   const context = vm.createContext({
-    supportPassRuntime: { claiming: false, active: true },
+    supportPassRuntime: { claiming: false, active: true, payload: { plan: '30d' } },
+    analyticsPassPlan: function (plan) { return plan === '30d' || plan === '90d' ? plan : 'other'; },
+    track: function (name, data) { trackedEvents.push({ name, data }); },
     isValidPassReference: function (reference) {
       return typeof reference === 'string' && /^[A-Za-z0-9._~+/=-]+$/.test(reference);
     },
@@ -87,7 +90,7 @@ function createClaimHarness(apiResponse) {
   });
   const functionCode = getSource('async function claimReturnedPass(reference)', 'function handlePassReturnUrl');
   const claimReturnedPass = vm.runInContext(functionCode + '\nclaimReturnedPass;', context);
-  return { storage, statusCalls, passCodeDisplays, savedCodes, error, claimReturnedPass };
+  return { storage, statusCalls, passCodeDisplays, savedCodes, trackedEvents, error, claimReturnedPass };
 }
 
 function createRestoreHarness() {
@@ -187,6 +190,7 @@ test('claim accepts a successful response without an optional code', async funct
   assert.equal(harness.savedCodes[0].code, null);
   assert.equal(harness.passCodeDisplays[0].code, null);
   assert.equal(harness.storage.readPassClaimSecret('purchase-one'), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(harness.trackedEvents)), [{ name: 'pass_activated', data: { plan: '30d' } }]);
 });
 
 test('claim preserves and displays a returned Pass Code', async function () {
@@ -202,6 +206,7 @@ test('claim preserves and displays a returned Pass Code', async function () {
 
   assert.equal(harness.savedCodes[0].code, 'ABCDE-12345');
   assert.equal(harness.passCodeDisplays[0].code, 'ABCDE-12345');
+  assert.deepEqual(JSON.parse(JSON.stringify(harness.trackedEvents)), [{ name: 'pass_activated', data: { plan: '30d' } }]);
 });
 
 test('installation device ID is generated once and reused from persistent storage', function () {
