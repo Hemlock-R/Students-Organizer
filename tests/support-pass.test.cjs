@@ -455,7 +455,7 @@ test('Support Pass benefits are sourced from available feature entries', functio
 
   assert.equal(planner.available, false);
   assert.equal(supporterBadge.available, true);
-  assert.match(passForm, /PASS_FEATURES\.map/);
+  assert.match(passForm, /PASS_FEATURES\.filter[\s\S]*\.map/);
   assert.match(passForm, /Coming soon/);
   assert.doesNotMatch(passForm, /Founding Supporter badge/);
   assert.doesNotMatch(themeAction, /requirePass/);

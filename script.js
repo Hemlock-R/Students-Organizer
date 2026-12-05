@@ -50,7 +50,7 @@
       CONTACT_PHONE: '+233 54 110 8316',
 
       /* Update when the Privacy policy changes. */
-      PRIVACY_UPDATED: 'December 2, 2026',
+      PRIVACY_UPDATED: 'December 5, 2026',
 
     };
 
@@ -67,6 +67,16 @@
       { name: 'Exam-week planner', available: false },
       { name: 'Supporter badge', available: true }
     ];
+
+    const LAUNCH = Object.freeze({
+      grades: false,
+      weeklyCheckin: false,
+      focusTimer: false,
+      dueToday: false,
+      clockWidget: false,
+      accentThemes: false,
+      promoBanners: false
+    });
 
     const CUSTOM_THEMES = [
       { id: 'ocean', name: 'Ocean' },
@@ -866,12 +876,15 @@
 
     /* Updates the page title and date line at the top. */
     function renderHeader() {
-      const hour = new Date().getHours();
+      const now = new Date();
+      const hour = now.getHours();
       const greeting = hour < 12 ? 'Good morning' : (hour < 18 ? 'Good afternoon' : 'Good evening');
       const who = state.settings.name ? ', ' + state.settings.name : '';
       const titles = { dashboard: greeting + who, files: 'Files and folders', calendar: 'Study calendar', timetable: 'Class timetable', settings: 'Settings' };
       $('pageTitle').textContent = titles[ui.view];
-      $('pageSub').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+      const date = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+      const time = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      $('pageSub').textContent = ui.view === 'calendar' ? date + ' · ' + time : date;
     }
 
     /* Fills in the sidebar buttons and the bell with their icons and labels. */
@@ -903,7 +916,11 @@
     function renderBanner() {
       const alerts = buildAlerts().filter(function (a) { return a.level !== 'info' && !ui.dismissed.has(a.id); });
       const area = $('bannerArea');
-      if (!alerts.length) { area.innerHTML = ''; return; }
+      if (!alerts.length) {
+        area.innerHTML = '';
+        maybeShowQueuedPrompt();
+        return;
+      }
       const top = alerts[0];
       const more = alerts.length - 1;
       const classHeading = top.classId ?
@@ -933,6 +950,7 @@
       if (ui.view === 'timetable') renderTimetable();
       if (ui.view === 'settings') renderSettings();
       updateGradeReportButton();
+      maybeShowQueuedPrompt();
     }
 
 
@@ -959,7 +977,8 @@
       renderHero();
       renderTodayClasses();
       renderUpcoming();
-      renderChecklist();
+      $('checklistCard').hidden = !LAUNCH.weeklyCheckin;
+      if (LAUNCH.weeklyCheckin) renderChecklist();
       renderFolderSummary();
       renderSemesterGPA();
     }
@@ -968,10 +987,15 @@
     function renderHero() {
       const next = sortedDeadlines().find(function (d) { return !d.done; });
       if (!next) {
+        const firstRun = !state.timetable.length && !state.deadlines.length;
+        const actions = firstRun
+          ? '<div class="hero-actions"><button class="btn" data-action="add-class" data-day="' + new Date().getDay() + '">Add a class</button>' +
+            '<button class="btn" data-action="add-deadline">Add a deadline</button></div>'
+          : '<button class="btn" data-action="add-deadline">Add a deadline</button>';
         $('heroArea').innerHTML =
           '<div class="hero"><div><div class="hero-when">' + (state.deadlines.length ? 'You\u2019re all caught up' : 'No deadlines yet') + '</div>' +
           '<div class="hero-meta">' + (state.deadlines.length ? 'No open deadlines. Add one when your next assignment is announced.' : 'Add your first assignment, quiz or exam and it will show up here.') + '</div></div>' +
-          '<button class="btn" data-action="add-deadline">Add a deadline</button></div>';
+          actions + '</div>';
         return;
       }
       const info = dueInfo(next);
@@ -1079,6 +1103,7 @@
       const area = $('checklistCard').parentElement;
       const existing = area.querySelector('.semester-gpa-card');
       if (existing) existing.remove();
+      if (!LAUNCH.grades) return;
       const gpa = semesterGPA();
       if (gpa === null) return;
       const card = document.createElement('div');
@@ -1147,7 +1172,7 @@
           (depth === 0 ? '<span class="fold-tile">' + icon('folder') + '</span>' : '<span class="fold-mini">' + icon('folder') + '</span>') +
           '<span class="name">' + esc(f.name) + '</span><span class="num">' + fileCountDeep(f.id) + '</span>' +
           (hasKids ? '<span class="chev ' + (open ? 'open' : '') + '">' + icon('chev') + '</span>' : '') + '</button>' +
-          (depth === 0 ? '<button class="icon-btn folder-grade-btn" data-action="open-grades" data-id="' + esc(f.id) + '" aria-label="Grades" title="Open Grades for ' + esc(f.name) + '">' + icon('chart') + '</button>' : '') +
+          (LAUNCH.grades && depth === 0 ? '<button class="icon-btn folder-grade-btn" data-action="open-grades" data-id="' + esc(f.id) + '" aria-label="Grades" title="Open Grades for ' + esc(f.name) + '">' + icon('chart') + '</button>' : '') +
           (depth < APP_SETTINGS.MAX_FOLDER_DEPTH - 1 ? '<button class="icon-btn" data-action="new-folder" data-parent="' + esc(f.id) + '" aria-label="New subfolder in ' + esc(f.name) + '">' + icon('plus') + '</button>' : '') +
           '<button class="icon-btn danger" data-action="delete-folder" data-id="' + esc(f.id) + '" aria-label="Delete folder ' + esc(f.name) + '">' + icon('trash') + '</button></div>' +
           (open ? folderTreeHTML(f.id) : '');
@@ -1199,7 +1224,7 @@
         '<div><h2>' + esc(f.name) + '</h2><span class="kind">' + (f.parentId ? 'Subfolder in ' + esc(folderById(f.parentId) ? folderById(f.parentId).name : '') : 'Main folder') + '</span></div></div>' +
         '<div class="head-actions"><span class="hint">' + files.length + (files.length === 1 ? ' file here' : ' files here') + '</span>' +
         (canAddSub ? '<button class="btn btn-ghost btn-small" data-action="new-folder" data-parent="' + esc(f.id) + '">' + icon('plus') + '<span>New subfolder</span></button>' : '') +
-        '<button class="btn btn-small folder-header-grade-btn" data-action="open-grades" data-id="' + esc(rootOf(f.id).id) + '">' + icon('chart') + '<span>Grades</span></button>' +
+        (LAUNCH.grades ? '<button class="btn btn-small folder-header-grade-btn" data-action="open-grades" data-id="' + esc(rootOf(f.id).id) + '">' + icon('chart') + '<span>Grades</span></button>' : '') +
         '</div></div>';
 
       if (subs.length) {
@@ -1349,7 +1374,7 @@
       getFileBlob(id).then(function (blob) {
         if (requestId !== pptxRenderRequest) return;
         if (!blob) {
-          body.innerHTML = '<div class="viewer-note">This file\u2019s contents aren\u2019t saved on this device (for example it was too big for a backup). Upload it again to view it.</div>';
+          body.innerHTML = '<div class="viewer-note">Re-add this file to open it.</div>';
           return;
         }
         const type = guessMime(f, blob);
@@ -1787,6 +1812,7 @@
         case 'copy-pass-code': copySupportPassCode(); break;
         case 'remove-support-pass': confirmRemoveSupportPass(); break;
         case 'custom-theme':
+          if (!LAUNCH.accentThemes) break;
           (function () {
             const theme = el.dataset.theme;
             if (!CUSTOM_THEMES.some(function (item) { return item.id === theme; })) return;
@@ -1815,7 +1841,7 @@
         case 'share-deadline': shareDeadline(id); break;
         case 'backup-export': hideBackupBanner(); exportBackup(); break;
         case 'backup-later': snoozeBackupBanner(); break;
-        case 'dismiss-banner': ui.dismissed.add(id); renderBanner(); break;
+        case 'dismiss-banner': ui.dismissed.add(id); renderBanner(); maybeShowQueuedPrompt(); break;
         case 'toggle-check': toggleCheck(el.dataset.key); break;
         case 'goto-folder': ui.folderId = id; showView('files'); break;
         case 'new-folder': openFolderModal(el.dataset.parent || ''); break;
@@ -1934,7 +1960,7 @@
       APP_SETTINGS.EXTRA_WEEKLY_TASKS = st.extraTasks;
       if (st.theme === 'system') document.documentElement.removeAttribute('data-theme');
       else document.documentElement.setAttribute('data-theme', st.theme);
-      const activeCustomTheme = CUSTOM_THEMES.some(function (theme) { return theme.id === st.customTheme; });
+      const activeCustomTheme = LAUNCH.accentThemes && CUSTOM_THEMES.some(function (theme) { return theme.id === st.customTheme; });
       if (activeCustomTheme) document.documentElement.setAttribute('data-accent', st.customTheme);
       else document.documentElement.removeAttribute('data-accent');
     }
@@ -2038,6 +2064,7 @@
 
     /* Course grades */
     function openGrades(courseId) {
+      if (!LAUNCH.grades) return;
       const course = folderById(courseId);
       if (!course) return;
       renderGrades(courseId);
@@ -2045,6 +2072,7 @@
     }
 
     function renderGrades(courseId) {
+      if (!LAUNCH.grades) return;
       const course = folderById(courseId);
       if (!course) return;
       const standing = courseStanding(course);
@@ -2098,6 +2126,7 @@
     }
 
     function updateGradeReportButton() {
+      if (!LAUNCH.grades) return;
       const button = document.querySelector('#gradesBody [data-action="download-grade-report"]');
       if (!button) return;
       const locked = !supportPassRuntime.active;
@@ -2108,6 +2137,7 @@
     }
 
     async function openGradeReport() {
+      if (!LAUNCH.grades) return;
       if (!(await window.requirePass('PDF grade report'))) return;
       const gpa = semesterGPA();
       const scale = sortedGradeScaleRows(false);
@@ -2258,8 +2288,8 @@
       const days = function (n) { return [n, n + (n === 1 ? ' day' : ' days')]; };
       const urgent = [1, 2, 3, 5].map(days);
       const soon = [3, 5, 7, 10, 14, 21, 30].map(days);
-      const scaleRows = sortedGradeScaleRows(true);
-      const activeScaleRows = sortedGradeScaleRows(false);
+      const scaleRows = LAUNCH.grades ? sortedGradeScaleRows(true) : [];
+      const activeScaleRows = LAUNCH.grades ? sortedGradeScaleRows(false) : [];
       const duplicateMinimumIndexes = new Set();
       activeScaleRows.forEach(function (row) {
         if (activeScaleRows.some(function (other) { return other.index !== row.index && other.minimum === row.minimum; })) {
@@ -2275,7 +2305,7 @@
         '</div>';
 
       h += '<div class="card" id="widgetsCard"><div class="card-head"><h2>Widgets</h2><span class="hint">Shown at the top of your dashboard</span></div>' +
-        WIDGET_CATALOG.map(function (w) {
+        WIDGET_CATALOG.filter(widgetAvailableAtLaunch).map(function (w) {
           const on = st.widgets.indexOf(w.id) > -1;
           return setRow(esc(w.name), esc(w.desc),
             '<label class="switch"><input type="checkbox" data-widget="' + w.id + '"' + (on ? ' checked' : '') + ' aria-label="Show the ' + esc(w.name) + ' widget"><span class="slider"></span></label>');
@@ -2290,16 +2320,18 @@
           ], st.theme) + '</select>') +
         '</div>';
 
-      h += '<div class="card custom-themes-card"><div class="card-head"><h2>Custom themes</h2></div>' +
-        '<p class="custom-themes-hint">Choose an accent color for the app.</p>' +
-        '<div class="accent-swatches">' + CUSTOM_THEMES.map(function (theme) {
-          const selected = st.customTheme === theme.id;
-          return '<button type="button" class="accent-swatch' + (selected ? ' is-selected' : '') + '" data-action="custom-theme" data-theme="' + theme.id + '" data-accent-choice="' + theme.id + '" aria-label="Select ' + theme.name + ' theme" aria-pressed="' + selected + '">' +
-            '<span class="accent-dot"></span><span class="accent-name">' + theme.name + '</span>' +
-            '</button>';
-        }).join('') + '</div></div>';
+      if (LAUNCH.accentThemes) {
+        h += '<div class="card custom-themes-card"><div class="card-head"><h2>Custom themes</h2></div>' +
+          '<p class="custom-themes-hint">Choose an accent color for the app.</p>' +
+          '<div class="accent-swatches">' + CUSTOM_THEMES.map(function (theme) {
+            const selected = st.customTheme === theme.id;
+            return '<button type="button" class="accent-swatch' + (selected ? ' is-selected' : '') + '" data-action="custom-theme" data-theme="' + theme.id + '" data-accent-choice="' + theme.id + '" aria-label="Select ' + theme.name + ' theme" aria-pressed="' + selected + '">' +
+              '<span class="accent-dot"></span><span class="accent-name">' + theme.name + '</span>' +
+              '</button>';
+          }).join('') + '</div></div>';
+      }
 
-      h += '<div class="card" id="gradingScaleCard"><div class="card-head"><h2>Grading scale</h2><div class="head-actions">' +
+      if (LAUNCH.grades) h += '<div class="card" id="gradingScaleCard"><div class="card-head"><h2>Grading scale</h2><div class="head-actions">' +
         '<button type="button" class="btn btn-ghost btn-small" data-action="reset-grade-scale">Reset to default</button>' +
         '<button type="button" class="btn btn-ghost btn-small" data-action="add-grade-scale">Add row</button></div></div>' +
         '<div class="grade-scale-table"><div class="grade-scale-head"><span>Letter</span><span>Minimum %</span><span>Range</span><span class="grade-scale-points-title"><span class="grade-scale-points-full">Grade points</span><span class="grade-scale-points-short">Points</span></span><span></span></div>' +
@@ -2328,7 +2360,7 @@
           '<select data-setting="weekStart" aria-label="Week starts on">' + optionsHTML([['sunday', 'Sunday'], ['monday', 'Monday']], st.weekStartsMonday ? 'monday' : 'sunday') + '</select>') +
         '</div>';
 
-      h += '<div class="card"><div class="card-head"><h2>Weekly check-in</h2></div>' +
+      if (LAUNCH.weeklyCheckin) h += '<div class="card"><div class="card-head"><h2>Weekly check-in</h2></div>' +
         setRow('Your weekly tasks', 'One per line, up to 10. Slide reminders for each course are added automatically.',
           '<textarea data-setting="extraTasks" aria-label="Weekly tasks" maxlength="900">' + esc(st.extraTasks.join('\n')) + '</textarea>', true) +
         '</div>';
@@ -2336,8 +2368,9 @@
       h += '<div class="card"><div class="card-head"><h2>App</h2></div>' +
         setRow('Install on your device', appIsInstalled() ? 'StudyDesk is installed and running as an app.' : 'Open StudyDesk full screen from your home screen, like any other app.',
           appIsInstalled() ? '<span class="badge type-project">Installed</span>' : '<button class="btn btn-ghost btn-small" data-action="install-app">' + icon('download') + '<span>Install app</span></button>') +
-        setRow('Support Pass', 'Unlock grade reports and Supporter benefits.',
-          '<button class="btn btn-ghost btn-small" data-action="open-support-pass">' + icon('check') + '<span>' + (supportPassRuntime.active ? 'Manage Support Pass' : 'View plans') + '</span></button>') +
+        setRow('Support Pass', 'Manage your pass or restore access.',
+          '<button class="btn btn-ghost btn-small" data-action="open-support-pass">' + icon('check') + '<span>' + (supportPassRuntime.active ? 'Manage Support Pass' : 'View plans') + '</span></button>' +
+          '<button type="button" class="support-deskall-link" data-action="open-support-pass">Support DeskAll</button>') +
         '</div>';
 
       h += '<div class="card"><div class="card-head"><h2>Your data</h2></div>' +
@@ -2418,7 +2451,7 @@
         '<p>If you send feedback, what you type (and your email, if you give one) is submitted through Tally, a third-party form service, and reaches the app owner. Tally handles it under its own privacy policy. Please don\u2019t include anything you wouldn\u2019t want to share.</p>' +
 
         '<h3>Support Pass</h3>' +
-        '<p>If you purchase or restore a Support Pass, your email address and payment reference are sent to the Support Pass service. The service stores and processes pass emails, payment references and expiry dates to issue, restore and validate passes. Your pass token, Pass Code, and local clock-check metadata are stored in IndexedDB on this device. A random installation ID is stored in localStorage and sent with claim, restore, and refresh requests to bind the pass to this device. Each checkout reference and its temporary claim secret are stored together in localStorage for up to 24 hours and then deleted; they are not included in backups. Payment details are handled by the payment provider; ' + esc(APP_INFO.NAME) + ' never sees your card or mobile money details.</p>' +
+        '<p>Support Pass purchases are handled by the payment provider; ' + esc(APP_INFO.NAME) + ' never receives your card or mobile money details. To issue, restore, and validate a pass, we store your email address and the pass details needed to restore it, including its payment reference and expiry date. Your pass token, Pass Code, and local clock-check metadata are stored in IndexedDB on this device. A random installation ID is stored in localStorage and sent with claim, restore, and refresh requests to bind the pass to this device. Each checkout reference and its temporary claim secret are stored together in localStorage for up to 24 hours and then deleted; they are not included in backups.</p>' +
 
         '<h3>Installing and offline use</h3>' +
         '<p>If you install the app, your browser keeps a copy of the app\u2019s own files on your device so it can open quickly and work offline. This copy contains no personal information.</p>' +
@@ -2486,6 +2519,34 @@
       return safe;
     }
 
+    function backupStateForExport(files) {
+      const data = Object.assign({}, state, { files: files });
+      data.settings = Object.assign({}, state.settings);
+
+      if (!LAUNCH.grades) {
+        data.folders = state.folders.map(function (folder) {
+          const copy = Object.assign({}, folder);
+          if (!Array.isArray(copy.gradeParts) || !copy.gradeParts.length) delete copy.gradeParts;
+          if (copy.credits === '' || copy.credits === null || copy.credits === undefined) delete copy.credits;
+          return copy;
+        });
+        if (JSON.stringify(data.settings.gradingScale) === JSON.stringify(DEFAULT_SETTINGS.gradingScale)) {
+          delete data.settings.gradingScale;
+        }
+      }
+
+      if (!LAUNCH.weeklyCheckin) {
+        if (!data.checklist || !Object.keys(data.checklist).length) delete data.checklist;
+        if (JSON.stringify(data.settings.extraTasks) === JSON.stringify(DEFAULT_SETTINGS.extraTasks)) {
+          delete data.settings.extraTasks;
+        }
+      }
+
+      if (!LAUNCH.accentThemes && !data.settings.customTheme) delete data.settings.customTheme;
+      if (!data.settings.widgets.length) delete data.settings.widgets;
+      return data;
+    }
+
     async function exportBackup() {
       const files = [];
       for (let i = 0; i < state.files.length; i++) {
@@ -2496,7 +2557,9 @@
         }
         files.push(rec);
       }
-      const data = sanitizeBackupData(Object.assign({}, state, { files: files, note: kvGet(KEY_NOTE, '') }));
+      const backupState = backupStateForExport(files);
+      backupState.note = kvGet(KEY_NOTE, '');
+      const data = sanitizeBackupData(backupState);
       const payload = { app: 'studydesk', version: APP_INFO.VERSION, exported: new Date().toISOString(), data: data };
       const url = URL.createObjectURL(new Blob([JSON.stringify(payload)], { type: 'application/json' }));
       const a = document.createElement('a');
@@ -2506,7 +2569,7 @@
       a.click();
       a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-      kvSet(KEY_LAST_BACKUP, Date.now());   // remembered for the backup reminder (L9)
+      if (LAUNCH.promoBanners) kvSet(KEY_LAST_BACKUP, Date.now());
       hideBackupBanner();
       toast('Backup saved to your downloads');
     }
@@ -2571,7 +2634,7 @@
 
     /* L2. Installable app */
     let deferredInstallPrompt = null;                    // the browser's install offer, once it arrives
-    const INSTALL_REMIND_DAYS = 7;                       // how long "Not now" silences the pop-up
+    let installHelpPending = false;
 
     /* True when the app is already running installed (not in a normal browser tab). */
     function isStandalone() {
@@ -2609,10 +2672,9 @@
       return c.toDataURL('image/png');
     }
 
-    /* Has the user pressed "Not now" within the last few days? */
+    /* Has the user already dismissed install help? */
     function installRecentlyDismissed() {
-      const t = Number(kvGet(KEY_INSTALL, 0));
-      return t && (Date.now() - t) < INSTALL_REMIND_DAYS * 86400000;
+      return !!kvGet(KEY_INSTALL, 0);
     }
 
     /* Remembers that the user closed the pop-up, so it doesn't nag. */
@@ -2627,7 +2689,14 @@
 
     /* Fills and opens the install pop-up with the right instructions for this device. */
     function showInstallPopup() {
-      if (appIsInstalled()) return;
+      if (appIsInstalled()) {
+        installHelpPending = false;
+        return;
+      }
+      if (($('installDialog').open === false && document.querySelector('dialog[open]')) || $('bannerArea').firstElementChild) {
+        installHelpPending = true;
+        return;
+      }
       const icon192 = makeAppIcon(112);
       const head = '<div class="install-hero"><img alt="" src="' + icon192 + '"><h2 id="installTitle">Install StudyDesk</h2></div>';
       let body;
@@ -2638,11 +2707,11 @@
       } else if (isIOS()) {
         body = head + '<p style="color:var(--text-muted)">To install on iPhone or iPad:</p><ol class="install-steps">' +
           '<li>Tap the Share button in Safari.</li><li>Choose Add to Home Screen.</li><li>Tap Add.</li></ol>' +
-          '<div class="dlg-actions"><button type="button" class="btn" data-action="install-later">Got it</button></div>';
+          '<div class="dlg-actions"><button type="button" class="btn" data-action="install-later">Not now</button></div>';
       } else {
         body = head + '<p style="color:var(--text-muted)">Open your browser menu (the \u22EE or \u22EF button) and choose Install app or Add to Home screen.</p>' +
           '<p style="color:var(--text-muted);margin-top:8px">If you don\u2019t see that option, open this page from its https:// web address instead of from a file saved on your device.</p>' +
-          '<div class="dlg-actions"><button type="button" class="btn" data-action="install-later">Got it</button></div>';
+          '<div class="dlg-actions"><button type="button" class="btn" data-action="install-later">Not now</button></div>';
       }
       $('installBody').innerHTML = body;
       if (!$('installDialog').open) $('installDialog').showModal();
@@ -2650,9 +2719,24 @@
 
     /* Shows install help when appropriate. */
     function maybeAutoShowInstall() {
-      if (appIsInstalled() || installRecentlyDismissed()) return;
-      if (document.querySelector('dialog[open]')) return;
-      showInstallPopup();
+      if (appIsInstalled() || installRecentlyDismissed()) {
+        installHelpPending = false;
+        return;
+      }
+      installHelpPending = true;
+      maybeShowQueuedPrompt();
+    }
+
+    function maybeShowQueuedPrompt() {
+      if (document.hidden || document.querySelector('dialog[open]') || $('bannerArea').firstElementChild) return;
+      if (!state.settings.name && !state.settings.askedName) {
+        maybeShowWelcome();
+        return;
+      }
+      if (installHelpPending) {
+        installHelpPending = false;
+        showInstallPopup();
+      }
     }
 
     /* Runs the browser's real install prompt after the user taps "Install app". */
@@ -2715,6 +2799,7 @@
       /* After a successful install. */
       window.addEventListener('appinstalled', function () {
         deferredInstallPrompt = null;
+        installHelpPending = false;
         kvSet(KEY_INSTALLED, true);                 // remember it, so the Install button disappears for good
         if ($('installDialog').open) $('installDialog').close();
         updateInstallButton();                      // hides the header button right away
@@ -2735,6 +2820,9 @@
 
       /* Remember "Not now" when the pop-up is closed any way (button, Esc, backdrop). */
       $('installDialog').addEventListener('close', rememberInstallDismissed);
+      document.addEventListener('close', function (e) {
+        if (e.target && e.target.tagName === 'DIALOG') setTimeout(maybeShowQueuedPrompt, 0);
+      }, true);
 
       /* iPhone never fires the install event, so show the how-to once on a fresh visit. */
       if (isIOS() && !appIsInstalled()) setTimeout(maybeAutoShowInstall, 2000);
@@ -2747,6 +2835,7 @@
     function maybeShowWelcome() {
       const st = state.settings;
       if (st.name || st.askedName) return;
+      if (document.querySelector('dialog[open]') || $('bannerArea').firstElementChild) return;
       $('welcomeIcon').src = makeAppIcon(112);
       $('welcomeName').value = '';
       $('welcomeError').textContent = '';
@@ -2769,7 +2858,7 @@
     $('welcomeForm').addEventListener('submit', function (e) {
       e.preventDefault();
       const name = $('welcomeName').value.trim().slice(0, 40);
-      if (!name) { $('welcomeError').textContent = 'Enter your name, or choose Skip for now.'; return; }
+      if (!name) { $('welcomeError').textContent = 'Enter your name, or choose Not now.'; return; }
       finishWelcome(name);
     });
 
@@ -3289,7 +3378,9 @@
         '<div class="install-hero"><span class="fold-tile big" style="--c:#2f6fed">' + icon('check') + '</span><h2 id="supportPassTitle">' + (active || featureName ? 'Manage Support Pass' : 'Support Pass') + '</h2></div>' +
         refreshNotice + passSummary + pendingClaimNotice +
         '<p style="color:var(--text-muted)">Unlock these benefits with a time-limited pass:</p>' +
-        '<ul class="pass-unlocks">' + PASS_FEATURES.map(function (feature) {
+        '<ul class="pass-unlocks">' + PASS_FEATURES.filter(function (feature) {
+          return LAUNCH.grades || feature.name !== 'PDF grade report';
+        }).map(function (feature) {
           return '<li>' + esc(feature.name) + (feature.available ? '' : ' <span class="pass-coming-soon">Coming soon</span>') + '</li>';
         }).join('') + '</ul>' +
         '<div class="tabs" role="tablist" aria-label="Support Pass options">' +
@@ -3493,10 +3584,17 @@
       { id: 'clock', name: 'Clock', desc: "Live time and today's date.", render: widgetClock },
       { id: 'countdown', name: 'Next deadline', desc: 'A live countdown to your next deadline.', render: widgetCountdown },
       { id: 'today', name: 'Due today', desc: 'Everything due today or overdue.', render: widgetToday },
-      { id: 'week', name: 'This week', desc: 'Deadlines ahead and weekly check-in progress.', render: widgetWeek },
+      { id: 'week', name: 'This week', desc: LAUNCH.weeklyCheckin ? 'Deadlines ahead and weekly check-in progress.' : 'Deadlines ahead.', render: widgetWeek },
       { id: 'focus', name: 'Focus timer', desc: 'A study timer with 15, 30, 45 and 60 minute options.', render: widgetFocus },
       { id: 'note', name: 'Quick note', desc: 'A scratch pad that saves as you type.', render: widgetNote }
     ];
+
+    function widgetAvailableAtLaunch(widget) {
+      if (widget.id === 'clock') return LAUNCH.clockWidget;
+      if (widget.id === 'today') return LAUNCH.dueToday;
+      if (widget.id === 'focus') return LAUNCH.focusTimer;
+      return true;
+    }
 
     const timer = { len: 25 * 60, remaining: 25 * 60, running: false, endAt: 0 };   // the focus timer's memory
     let noteTimer = null;
@@ -3505,17 +3603,21 @@
     function renderWidgets() {
       const area = $('widgetArea');
       const ids = state.settings.widgets;
-      if (!ids.length) {
-        area.innerHTML = '<div class="widget-empty"><div><strong>Make this dashboard yours</strong><span>Add a clock, countdown, focus timer or quick note.</span></div>' +
+      const selected = WIDGET_CATALOG.filter(function (w) {
+        return widgetAvailableAtLaunch(w) && ids.indexOf(w.id) > -1;
+      });
+      if (!selected.length) {
+        area.innerHTML = '<div class="widget-empty"><div><strong>Make this dashboard yours</strong><span>Add a next-deadline countdown or quick note.</span></div>' +
           '<button class="btn btn-ghost btn-small" data-action="goto-widgets">' + icon('plus') + '<span>Add widgets</span></button></div>';
         return;
       }
-      area.innerHTML = '<div class="widgets">' + WIDGET_CATALOG.filter(function (w) { return ids.indexOf(w.id) > -1; })
-        .map(function (w) { return w.render(); }).join('') + '</div>';
+      area.innerHTML = '<div class="widgets">' + selected.map(function (w) { return w.render(); }).join('') + '</div>';
     }
 
     /* Switches a widget on or off (from the Settings page). */
     function toggleWidget(id, on) {
+      const widget = WIDGET_CATALOG.find(function (item) { return item.id === id; });
+      if (!widget || !widgetAvailableAtLaunch(widget)) return;
       const cur = state.settings.widgets;
       state.settings.widgets = WIDGET_CATALOG.map(function (w) { return w.id; })
         .filter(function (wid) { return wid === id ? on : cur.indexOf(wid) > -1; });
@@ -3588,6 +3690,10 @@
       end.setDate(end.getDate() + 7);
       const endStr = toDateStr(end);
       const ahead = state.deadlines.filter(function (d) { return !d.done && d.date >= t && d.date <= endStr; }).length;
+      if (!LAUNCH.weeklyCheckin) {
+        return '<div class="widget"><div class="w-label">This week</div><div class="w-big">' + ahead + '</div>' +
+          '<div class="w-sub">' + (ahead === 1 ? 'deadline' : 'deadlines') + ' in the next 7 days</div></div>';
+      }
       const pr = weeklyProgress();
       const pct = pr.total ? Math.round(pr.done / pr.total * 100) : 0;
       return '<div class="widget"><div class="w-label">This week</div><div class="w-big">' + ahead + '</div>' +
@@ -3940,6 +4046,7 @@
 
     /* Is a reminder due? (14+ days since the last backup AND since the last "Later") */
     function backupReminderDue() {
+      if (!LAUNCH.promoBanners) return false;
       if (!hasSavedData()) return false;
       const gap = APP_SETTINGS.BACKUP_REMIND_DAYS * 86400000;
       const now = Date.now();
@@ -3957,6 +4064,7 @@
 
     /* Slides the backup reminder up without covering a pop-up. */
     function showBackupBanner(retried) {
+      if (!LAUNCH.promoBanners) return;
       if (!backupReminderDue()) return;
       if (document.querySelector('dialog[open]')) {
         if (!retried) setTimeout(function () { showBackupBanner(true); }, 20000);
@@ -3976,6 +4084,7 @@
 
     /* "Later": stay quiet for another BACKUP_REMIND_DAYS days. */
     function snoozeBackupBanner() {
+      if (!LAUNCH.promoBanners) return;
       hideBackupBanner();
       kvSet(KEY_BACKUP_SNOOZE, Date.now() + APP_SETTINGS.BACKUP_REMIND_DAYS * 86400000);
     }
@@ -4010,7 +4119,7 @@
       ui.folderId = rootFolders()[0] ? rootFolders()[0].id : null;
       showView('dashboard');
       maybeShowWelcome();
-      scheduleBackupBanner();
+      if (LAUNCH.promoBanners) scheduleBackupBanner();
       scheduleSupportPassExpiryRefresh();
       initializeSupportPass().catch(function (error) { toast(error.message || 'Could not verify the Support Pass.'); });
       handlePassReturnUrl();
@@ -4018,8 +4127,16 @@
       setInterval(tickWidgets, 1000);   // Keep widgets updated.
       setInterval(monitorSupportPass, 60000);
 
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) {
+          if (ui.view === 'calendar') renderHeader();
+          maybeShowQueuedPrompt();
+        }
+      });
+
       /* Re-check alerts every minute so "Due in 2 days" stays correct overnight */
       setInterval(function () {
+        if (document.hidden) return;
         renderHeader(); renderBell(); renderBanner();
         const typing = document.activeElement && document.activeElement.tagName === 'TEXTAREA';   // don't redraw while typing a note
         if (ui.view === 'dashboard' && !typing && !document.querySelector('dialog[open]')) renderDashboard();

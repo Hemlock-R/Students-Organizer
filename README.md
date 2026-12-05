@@ -69,4 +69,4 @@ Render's Content Security Policy header adds a framing restriction to the policy
 
 ## Configuration
 
-Edit `APP_SETTINGS` and `APP_INFO` near the top of `script.js` to adjust reminder defaults, upload limits, contact details, feedback, and donation options. The app version is also defined in `APP_INFO`.
+Edit `APP_SETTINGS` and `APP_INFO` near the top of `script.js` to adjust reminder defaults, upload limits, contact details, and feedback. The app version is also defined in `APP_INFO`.

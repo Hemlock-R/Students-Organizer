@@ -260,6 +260,7 @@ svg.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-wid
 .hero-meta { margin-top: 2px; color: #b9c8e6; font-size: 14.5px; }
 .hero.is-danger .hero-when { color: #ffb4bc; }
 .hero .btn { background: #fff; color: var(--navy-900); }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* 8. Deadline rows */
 .dl-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 12px 12px 14px; border: 1px solid var(--border); border-left: 5px solid var(--c, var(--primary)); border-radius: 10px; background: var(--surface); }
@@ -558,6 +559,9 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 .set-text strong { display: block; font-weight: 650; }
 .set-text span { display: block; color: var(--text-muted); font-size: 13.5px; }
 .set-ctl { flex: none; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.support-deskall-link { border: 0; padding: 6px 4px; background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
+.support-deskall-link:hover { color: var(--primary); }
+.support-deskall-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 3px; }
 .set-ctl select, .set-ctl input[type="time"], .set-ctl input[type="text"] { padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); min-width: 150px; }
 .set-row.stack { flex-direction: column; align-items: stretch; }
 .set-row.stack .set-ctl { flex: auto; justify-content: stretch; }
