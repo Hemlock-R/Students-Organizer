@@ -374,3 +374,99 @@ test('restore internal errors are reported as service failures, not invalid code
     return true;
   });
 });
+
+test('pass expiry display derives days, hours, and expired state from the current clock', function () {
+  const now = Date.UTC(2026, 11, 5, 12);
+  class FixedDate extends Date {
+    static now() { return now; }
+  }
+  const context = vm.createContext({ Date: FixedDate, Number, Math });
+  const functionCode = getSource('function formatPassExpiry(expiresAt)', 'function renderSupportPassExpiry()');
+  const formatPassExpiry = vm.runInContext(functionCode + '\nformatPassExpiry;', context);
+
+  assert.match(formatPassExpiry((now + 90 * 60 * 1000) / 1000), /2 hours left$/);
+  assert.match(formatPassExpiry((now + 86400000) / 1000), /1 day left$/);
+  assert.match(formatPassExpiry((now - 1000) / 1000), /^Expired on /);
+});
+
+test('pass expiry refreshes on pass changes, foregrounding, and local midnight', function () {
+  const now = Date.UTC(2026, 11, 5, 12);
+  const expiryElement = { textContent: 'stale' };
+  const windowListeners = {};
+  const documentListeners = {};
+  const timers = [];
+  class FixedDate extends Date {
+    static now() { return now; }
+  }
+  const context = vm.createContext({
+    Date: FixedDate,
+    Number,
+    Math,
+    windowListeners,
+    documentListeners,
+    timers,
+    expiryElement,
+    supportPassExpiryTimer: null,
+    supportPassRuntime: { payload: { exp: (now + 90 * 60 * 1000) / 1000 } },
+    document: {
+      visibilityState: 'hidden',
+      addEventListener: function (name, callback) { documentListeners[name] = callback; }
+    },
+    window: {
+      addEventListener: function (name, callback) { windowListeners[name] = callback; },
+      clearTimeout: function () {},
+      setTimeout: function (callback, delay) {
+        timers.push({ callback, delay });
+        return timers.length;
+      }
+    },
+    $: function (id) { return id === 'supportPassExpiry' ? expiryElement : null; }
+  });
+  const helpers = getSource('function formatPassExpiry(expiresAt)', 'function renderSupportPassForm(tab, error, featureName)');
+  const listeners = getSource("window.addEventListener('passchange', renderSupportPassExpiry)", 'async function hasPass()');
+  const harness = vm.runInContext([
+    helpers,
+    listeners,
+    '({ windowListeners: windowListeners, documentListeners: documentListeners, timers: timers, expiryElement: expiryElement })'
+  ].join('\n'), context);
+
+  harness.windowListeners.passchange();
+  assert.match(expiryElement.textContent, /2 hours left$/);
+
+  harness.documentListeners.visibilitychange();
+  assert.equal(harness.timers.length, 0);
+  context.document.visibilityState = 'visible';
+  harness.documentListeners.visibilitychange();
+  assert.equal(harness.timers.length, 1);
+  assert.ok(harness.timers[0].delay > 0 && harness.timers[0].delay <= 86400000);
+
+  harness.timers[0].callback();
+  assert.equal(harness.timers.length, 2);
+});
+
+test('Support Pass benefits are sourced from available feature entries', function () {
+  const featureCode = getSource('const PASS_FEATURES = [', 'const CUSTOM_THEMES =') + '\nPASS_FEATURES;';
+  const features = JSON.parse(JSON.stringify(vm.runInNewContext(featureCode)));
+  const planner = features.find(function (feature) { return feature.name === 'Exam-week planner'; });
+  const supporterBadge = features.find(function (feature) { return feature.name === 'Supporter badge'; });
+  const passForm = getSource('function renderSupportPassForm(tab, error, featureName)', 'function confirmRemoveSupportPass()');
+  const themeAction = getSource("case 'custom-theme':", "case 'goto-widgets':");
+  const applySettings = getSource('function applySettings()', 'function saveSetting(key, val)');
+
+  assert.equal(planner.available, false);
+  assert.equal(supporterBadge.available, true);
+  assert.match(passForm, /PASS_FEATURES\.map/);
+  assert.match(passForm, /Coming soon/);
+  assert.doesNotMatch(passForm, /Founding Supporter badge/);
+  assert.doesNotMatch(themeAction, /requirePass/);
+  assert.doesNotMatch(applySettings, /supportPassRuntime\.active/);
+});
+
+test('Grades render a Support Pass lock for report downloads without an active pass', function () {
+  const grades = getSource('function renderGrades(courseId)', 'function updateGradeReportButton()');
+
+  assert.match(grades, /const reportLocked = !supportPassRuntime\.active/);
+  assert.match(grades, /data-action="download-grade-report"/);
+  assert.match(grades, /passLockMarker\(\)/);
+  assert.match(source, /window\.requirePass\('PDF grade report'\)/);
+});

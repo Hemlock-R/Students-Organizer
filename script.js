@@ -62,6 +62,12 @@
       y: 'uErJe3fHoa68xL5R00o5mPhC5LvhHRKAyhYP3pOAbvE',
       ext: true
     });
+    const PASS_FEATURES = [
+      { name: 'PDF grade report', available: true },
+      { name: 'Exam-week planner', available: false },
+      { name: 'Supporter badge', available: true }
+    ];
+
     const CUSTOM_THEMES = [
       { id: 'ocean', name: 'Ocean' },
       { id: 'forest', name: 'Forest' },
@@ -1781,10 +1787,9 @@
         case 'copy-pass-code': copySupportPassCode(); break;
         case 'remove-support-pass': confirmRemoveSupportPass(); break;
         case 'custom-theme':
-          (async function () {
+          (function () {
             const theme = el.dataset.theme;
             if (!CUSTOM_THEMES.some(function (item) { return item.id === theme; })) return;
-            if (!(await window.requirePass('Custom themes'))) return;
             state.settings.customTheme = theme;
             saveState();
             applySettings();
@@ -1929,7 +1934,7 @@
       APP_SETTINGS.EXTRA_WEEKLY_TASKS = st.extraTasks;
       if (st.theme === 'system') document.documentElement.removeAttribute('data-theme');
       else document.documentElement.setAttribute('data-theme', st.theme);
-      const activeCustomTheme = supportPassRuntime.active && CUSTOM_THEMES.some(function (theme) { return theme.id === st.customTheme; });
+      const activeCustomTheme = CUSTOM_THEMES.some(function (theme) { return theme.id === st.customTheme; });
       if (activeCustomTheme) document.documentElement.setAttribute('data-accent', st.customTheme);
       else document.documentElement.removeAttribute('data-accent');
     }
@@ -2285,16 +2290,13 @@
           ], st.theme) + '</select>') +
         '</div>';
 
-      const customThemeLocked = !supportPassRuntime.active;
-      h += '<div class="card custom-themes-card"><div class="card-head"><h2>Custom themes</h2>' +
-        (customThemeLocked ? passLockMarker() : '') + '</div>' +
-        '<p class="custom-themes-hint">Choose an accent color for the app. Your saved choice returns when your pass is active.</p>' +
+      h += '<div class="card custom-themes-card"><div class="card-head"><h2>Custom themes</h2></div>' +
+        '<p class="custom-themes-hint">Choose an accent color for the app.</p>' +
         '<div class="accent-swatches">' + CUSTOM_THEMES.map(function (theme) {
           const selected = st.customTheme === theme.id;
-          const label = customThemeLocked ? theme.name + ' theme, requires a Support Pass' : 'Select ' + theme.name + ' theme';
-          return '<button type="button" class="accent-swatch' + (selected ? ' is-selected' : '') + '" data-action="custom-theme" data-theme="' + theme.id + '" data-accent-choice="' + theme.id + '" aria-label="' + esc(label) + '" aria-pressed="' + selected + '">' +
+          return '<button type="button" class="accent-swatch' + (selected ? ' is-selected' : '') + '" data-action="custom-theme" data-theme="' + theme.id + '" data-accent-choice="' + theme.id + '" aria-label="Select ' + theme.name + ' theme" aria-pressed="' + selected + '">' +
             '<span class="accent-dot"></span><span class="accent-name">' + theme.name + '</span>' +
-            (customThemeLocked ? passLockMarker() : '') + '</button>';
+            '</button>';
         }).join('') + '</div></div>';
 
       h += '<div class="card" id="gradingScaleCard"><div class="card-head"><h2>Grading scale</h2><div class="head-actions">' +
@@ -2334,7 +2336,7 @@
       h += '<div class="card"><div class="card-head"><h2>App</h2></div>' +
         setRow('Install on your device', appIsInstalled() ? 'StudyDesk is installed and running as an app.' : 'Open StudyDesk full screen from your home screen, like any other app.',
           appIsInstalled() ? '<span class="badge type-project">Installed</span>' : '<button class="btn btn-ghost btn-small" data-action="install-app">' + icon('download') + '<span>Install app</span></button>') +
-        setRow('Support Pass', 'Unlock extra themes and Supporter benefits.',
+        setRow('Support Pass', 'Unlock grade reports and Supporter benefits.',
           '<button class="btn btn-ghost btn-small" data-action="open-support-pass">' + icon('check') + '<span>' + (supportPassRuntime.active ? 'Manage Support Pass' : 'View plans') + '</span></button>') +
         '</div>';
 
@@ -2777,6 +2779,7 @@
 
     /* Support Pass: local verification and Worker API requests. */
     const supportPassRuntime = { payload: null, verified: false, refreshRequired: false, refreshFailed: false, refreshError: '', active: false, refreshing: false, claiming: false, tab: 'plans' };
+    let supportPassExpiryTimer = null;
     const PASS_CLAIM_KEY_PREFIX = 'claim:';
     const PASS_CLAIM_MAX_AGE_MS = 24 * 60 * 60 * 1000;
     const PASS_CLAIM_MISSING_MESSAGE = 'Saved checkout details for this purchase are unavailable on this device. Do not pay again. If you were charged, contact deskall.gh@gmail.com with your payment receipt for help reconciling it. Use Restore Pass only if you already have a Pass Code.';
@@ -3032,6 +3035,14 @@
       window.dispatchEvent(new CustomEvent('passchange', { detail: currentPassInfo() }));
     }
 
+    window.addEventListener('passchange', renderSupportPassExpiry);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') {
+        renderSupportPassExpiry();
+        scheduleSupportPassExpiryRefresh();
+      }
+    });
+
     async function hasPass() {
       supportPassRuntime.refreshRequired = supportPassRuntime.refreshRequired || !!kvGet(KEY_SUPPORT_PASS_CLOCK_LOCKED, false);
       clockMovedBackwards();
@@ -3218,11 +3229,35 @@
     }
 
     function formatPassExpiry(expiresAt) {
-      const expiry = new Date(Number(expiresAt) * 1000);
+      const expiryMilliseconds = Number(expiresAt) * 1000;
+      const expiry = new Date(expiryMilliseconds);
       if (!Number.isFinite(expiry.getTime())) return 'Unknown';
       const date = expiry.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-      const daysLeft = Math.max(0, Math.ceil((expiry.getTime() - passNowMilliseconds()) / 86400000));
+      const remainingMilliseconds = expiryMilliseconds - Date.now();
+      if (remainingMilliseconds <= 0) return 'Expired on ' + date;
+      if (remainingMilliseconds < 86400000) {
+        const hoursLeft = Math.ceil(remainingMilliseconds / 3600000);
+        return date + ' \u2022 ' + hoursLeft + (hoursLeft === 1 ? ' hour left' : ' hours left');
+      }
+      const daysLeft = Math.ceil(remainingMilliseconds / 86400000);
       return date + ' \u2022 ' + daysLeft + (daysLeft === 1 ? ' day left' : ' days left');
+    }
+
+    function renderSupportPassExpiry() {
+      const expiryElement = $('supportPassExpiry');
+      if (!expiryElement) return;
+      const expiresAt = supportPassRuntime.payload && Number(supportPassRuntime.payload.exp);
+      if (Number.isFinite(expiresAt)) expiryElement.textContent = formatPassExpiry(expiresAt);
+    }
+
+    function scheduleSupportPassExpiryRefresh() {
+      window.clearTimeout(supportPassExpiryTimer);
+      const now = new Date();
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+      supportPassExpiryTimer = window.setTimeout(function () {
+        renderSupportPassExpiry();
+        scheduleSupportPassExpiryRefresh();
+      }, Math.max(1, nextMidnight - Date.now()));
     }
 
     function renderSupportPassForm(tab, error, featureName) {
@@ -3241,17 +3276,22 @@
           return '<button type="button" class="btn btn-ghost btn-small" data-action="retry-pass-claim" data-reference="' +
             esc(reference) + '">Check saved purchase ' + (index + 1) + '</button>';
         }).join('') : '';
-      const passSummary = active ?
-        '<div class="pass-details"><div><strong>Pass Code</strong><p>' + (passCode ? esc(passCode) : 'Not available on this device') + '</p>' +
-        (passCode ? '<button type="button" class="btn btn-ghost btn-small" data-action="copy-pass-code">Copy</button>' : '') + '</div>' +
-        '<div><strong>Expiration Date</strong><p>' + (Number.isFinite(expiresAt) ? esc(formatPassExpiry(expiresAt)) : 'Unknown') + '</p></div></div>' : '';
+      const showPassSummary = active || (hasStoredPass && Number.isFinite(expiresAt));
+      const passSummary = showPassSummary ?
+        '<div class="pass-details">' + (active ?
+          '<div><strong>Pass Code</strong><p>' + (passCode ? esc(passCode) : 'Not available on this device') + '</p>' +
+          (passCode ? '<button type="button" class="btn btn-ghost btn-small" data-action="copy-pass-code">Copy</button>' : '') + '</div>' : '') +
+        '<div><strong>Expiration Date</strong><p><span id="supportPassExpiry" aria-live="polite">' +
+        (Number.isFinite(expiresAt) ? esc(formatPassExpiry(expiresAt)) : 'Unknown') + '</span></p></div></div>' : '';
       $('supportPassBody').innerHTML =
         '<div class="dlg">' +
         (featureName ? '<p class="pass-feature-prompt">Unlock ' + esc(featureName) + ' with the Support Pass</p>' : '') +
         '<div class="install-hero"><span class="fold-tile big" style="--c:#2f6fed">' + icon('check') + '</span><h2 id="supportPassTitle">' + (active || featureName ? 'Manage Support Pass' : 'Support Pass') + '</h2></div>' +
         refreshNotice + passSummary + pendingClaimNotice +
         '<p style="color:var(--text-muted)">Unlock these benefits with a time-limited pass:</p>' +
-        '<ul class="pass-unlocks"><li>Custom themes</li><li>PDF grade report</li><li>Exam-week planner</li><li>Founding Supporter badge</li></ul>' +
+        '<ul class="pass-unlocks">' + PASS_FEATURES.map(function (feature) {
+          return '<li>' + esc(feature.name) + (feature.available ? '' : ' <span class="pass-coming-soon">Coming soon</span>') + '</li>';
+        }).join('') + '</ul>' +
         '<div class="tabs" role="tablist" aria-label="Support Pass options">' +
         '<button type="button" class="tab" role="tab" aria-selected="' + (!restore) + '" data-action="support-tab" data-tab="plans">' + (active ? 'Extend your pass' : 'Get a pass') + '</button>' +
         '<button type="button" class="tab" role="tab" aria-selected="' + restore + '" data-action="support-tab" data-tab="restore">Restore Pass</button></div>' +
@@ -3299,13 +3339,15 @@
 
     function showPassCode(code, plan, expiresAt) {
       const expiry = supportPassRuntime.payload && Number(supportPassRuntime.payload.exp);
+      const expiryText = Number.isFinite(expiry) ?
+        '<span id="supportPassExpiry" aria-live="polite">' + esc(formatPassExpiry(expiry)) + '</span>' : esc(expiresAt || '');
       $('supportPassBody').innerHTML =
         '<div class="dlg"><div class="install-hero"><span class="fold-tile big" style="--c:#2f6fed">' + icon('check') + '</span><h2 id="supportPassTitle">Your Support Pass is ready</h2></div>' +
         (code ?
           '<p style="color:var(--text-muted)">Save this Pass Code somewhere safe; you can use it with your email to restore your pass.</p>' +
           '<p class="pass-code" aria-label="Pass Code">' + esc(code) + '</p>' :
           '<p style="color:var(--text-muted)">Your pass is active, but no Pass Code was returned. Do not make another payment. Contact deskall.gh@gmail.com if you need help restoring this pass.</p>') +
-        '<p class="small-print">' + (plan ? 'Plan: ' + esc(plan) + '. ' : '') + (Number.isFinite(expiry) ? 'Expires: ' + esc(formatPassExpiry(expiry)) + '.' : (expiresAt ? 'Expires: ' + esc(expiresAt) + '.' : '')) + '</p>' +
+        '<p class="small-print">' + (plan ? 'Plan: ' + esc(plan) + '. ' : '') + (expiryText ? 'Expires: ' + expiryText + '.' : '') + '</p>' +
         '<div class="dlg-actions">' + (code ? '<button type="button" class="btn btn-ghost" data-action="copy-pass-code">Copy Pass Code</button>' : '') +
         '<button type="button" class="btn" data-action="close-dialog">' + (code ? 'I saved my code' : 'Close') + '</button></div></div>';
       if (!$('supportPassDialog').open) $('supportPassDialog').showModal();
@@ -3969,6 +4011,7 @@
       showView('dashboard');
       maybeShowWelcome();
       scheduleBackupBanner();
+      scheduleSupportPassExpiryRefresh();
       initializeSupportPass().catch(function (error) { toast(error.message || 'Could not verify the Support Pass.'); });
       handlePassReturnUrl();
       setInterval(tickClassCountdowns, 1000);   // live class countdowns
