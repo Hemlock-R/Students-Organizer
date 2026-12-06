@@ -62,8 +62,8 @@ function createClaimHarness(apiResponse) {
   const trackedEvents = [];
   const error = { textContent: '' };
   const context = vm.createContext({
-    supportPassRuntime: { claiming: false, active: true, payload: { plan: '30d' } },
-    analyticsPassPlan: function (plan) { return plan === '30d' || plan === '90d' ? plan : 'other'; },
+    supportPassRuntime: { claiming: false, active: true, payload: { plan: apiResponse && apiResponse.plan || '30d' } },
+    analyticsPassPlan: function (plan) { return plan === '30d' || plan === '60d' ? plan : 'other'; },
     track: function (name, data) { trackedEvents.push({ name, data }); },
     isValidPassReference: function (reference) {
       return typeof reference === 'string' && /^[A-Za-z0-9._~+/=-]+$/.test(reference);
@@ -179,8 +179,8 @@ test('claim service failures keep the same purchase available for retry', async 
   assert.match(harness.error.textContent, /contact deskall\.gh@gmail\.com/);
 });
 
-test('claim accepts a successful response without an optional code', async function () {
-  const harness = createClaimHarness({ token: 'signed-token', plan: '30d', expiresAt: '2027-01-01T00:00:00Z' });
+test('claim accepts a legacy 90-day purchase without an optional code', async function () {
+  const harness = createClaimHarness({ token: 'signed-token', plan: '90d', expiresAt: '2027-01-01T00:00:00Z' });
   harness.storage.savePassClaimSecret('purchase-one', 'secret-one');
 
   await harness.claimReturnedPass('purchase-one');
@@ -190,7 +190,7 @@ test('claim accepts a successful response without an optional code', async funct
   assert.equal(harness.savedCodes[0].code, null);
   assert.equal(harness.passCodeDisplays[0].code, null);
   assert.equal(harness.storage.readPassClaimSecret('purchase-one'), null);
-  assert.deepEqual(JSON.parse(JSON.stringify(harness.trackedEvents)), [{ name: 'pass_activated', data: { plan: '30d' } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(harness.trackedEvents)), [{ name: 'pass_activated', data: { plan: 'other' } }]);
 });
 
 test('claim preserves and displays a returned Pass Code', async function () {
@@ -467,6 +467,63 @@ test('Support Pass benefits list only the shipped PowerPoint preview and badge f
   assert.match(passForm, /Coming soon/);
   assert.doesNotMatch(themeAction, /requirePass/);
   assert.doesNotMatch(applySettings, /supportPassRuntime\.active/);
+});
+
+test('Support Pass plans and checkout UI use the two current plans', function () {
+  const planCode = getSource('const PASS_PLANS = [', 'const PASS_FEATURES =') + '\nPASS_PLANS;';
+  const plans = JSON.parse(JSON.stringify(vm.runInNewContext(planCode)));
+  const passForm = getSource('function renderSupportPassForm(tab, error, featureName)', 'function confirmRemoveSupportPass()');
+  const selectPlan = getSource('function selectPassPlan(planId)', 'function updatePassCheckoutState()');
+  const clickActions = getSource("case 'select-pass-plan':", "case 'retry-pass-claim':");
+
+  assert.deepEqual(plans, [
+    { id: '30d', label: '1 Month Pass', detail: '30 days', price: 'GHS 10' },
+    { id: '60d', label: '2 Month Pass', detail: '60 days', price: 'GHS 15', note: 'Best value' }
+  ]);
+  assert.match(passForm, /PASS_PLANS\.map/);
+  assert.match(passForm, /Finish a payment you started/);
+  assert.match(passForm, /New time is added to the end of your current pass\./);
+  assert.match(passForm, /Continue to payment/);
+  assert.match(passForm, /You\\u2019ll pay on Paystack\\u2019s secure page, then return here to get your pass code\./);
+  assert.doesNotMatch(passForm, /90d|Semester|pass-checkout/);
+  assert.doesNotMatch(selectPlan, /passApiRequest|beginPassCheckout/);
+  assert.match(clickActions, /case 'select-pass-plan': selectPassPlan\(el\.dataset\.plan\)/);
+  assert.match(clickActions, /case 'pass-continue-checkout': beginPassCheckout\(\)/);
+});
+
+test('Continue to payment requires a valid email and selected plan', function () {
+  const planCode = getSource('const PASS_PLANS = [', 'const PASS_FEATURES =');
+  const updateCode = getSource('function updatePassCheckoutState()', 'function confirmRemoveSupportPass()');
+  const email = { value: 'invalid' };
+  const button = { disabled: false, textContent: '' };
+  const summary = { hidden: false, textContent: '' };
+  const elements = { passEmail: email, passContinueButton: button, supportPassSummary: summary };
+  const context = vm.createContext({
+    PASS_PLANS: vm.runInNewContext(planCode + '\nPASS_PLANS;'),
+    supportPassRuntime: { selectedPlan: null, active: false, checkoutStarting: false },
+    $: function (id) { return elements[id]; }
+  });
+  const updatePassCheckoutState = vm.runInContext(updateCode + '\nupdatePassCheckoutState;', context);
+
+  updatePassCheckoutState();
+  assert.equal(button.disabled, true);
+  assert.equal(summary.hidden, true);
+
+  email.value = 'student@example.test';
+  updatePassCheckoutState();
+  assert.equal(button.disabled, true);
+  assert.equal(summary.hidden, true);
+
+  context.supportPassRuntime.selectedPlan = '30d';
+  updatePassCheckoutState();
+  assert.equal(button.disabled, false);
+  assert.equal(summary.hidden, false);
+  assert.equal(summary.textContent, '1 Month Pass, GHS 10, for student@example.test');
+
+  context.supportPassRuntime.checkoutStarting = true;
+  updatePassCheckoutState();
+  assert.equal(button.disabled, true);
+  assert.equal(button.textContent, 'Opening payment page…');
 });
 
 test('Grades render a Support Pass lock for report downloads without an active pass', function () {

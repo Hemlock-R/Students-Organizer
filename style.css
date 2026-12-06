@@ -601,7 +601,10 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 
 /* Support Pass plans and one-time code */
 .pass-plans { display: grid; grid-template-columns: 1fr 1fr; }
-.pass-plans .btn { white-space: normal; }
+.pass-plans .btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; white-space: normal; text-align: left; }
+.pass-plans .btn.is-selected { border-color: var(--primary); background: var(--primary-soft); }
+.pass-plan small { color: var(--text-muted); font-weight: 650; }
+.pass-summary { margin: 12px 0 0; font-weight: 700; }
 .pass-code { margin-top: 14px; padding: 14px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); text-align: center; font-size: clamp(22px, 6vw, 32px); font-weight: 800; letter-spacing: .12em; }
 .pass-details { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
 .pass-details strong { display: block; font-size: 13px; }
@@ -626,7 +629,6 @@ dialog::backdrop { background: rgba(8, 20, 45, .6); }
 [data-accent-choice="rose"] { --swatch-color: #9f1239; }
 [data-accent-choice="graphite"] { --swatch-color: #374151; }
 @media (max-width: 640px) {
-  .btn-support-pass span { display: none; }
   .btn-support-pass { padding: 9px 11px; }
   .pass-plans { grid-template-columns: 1fr; }
   .pass-details { grid-template-columns: 1fr; }

@@ -63,6 +63,10 @@
       ext: true
     });
     const FREE_PPTX_PREVIEWS = 10;
+    const PASS_PLANS = [
+      { id: '30d', label: '1 Month Pass', detail: '30 days', price: 'GHS 10' },
+      { id: '60d', label: '2 Month Pass', detail: '60 days', price: 'GHS 15', note: 'Best value' }
+    ];
     const PASS_FEATURES = [
       { name: 'Open unlimited PowerPoint files in the app', available: true },
       { name: 'Supporter badge', available: true }
@@ -187,7 +191,7 @@
     }
 
     function analyticsPassPlan(plan) {
-      return plan === '30d' || plan === '90d' ? plan : 'other';
+      return PASS_PLANS.some(function (item) { return item.id === plan; }) ? plan : 'other';
     }
 
     /* Escapes user text before adding it to HTML. */
@@ -933,7 +937,7 @@
       $('addDeadlineBtn').innerHTML = icon('plus') + '<span>Add deadline</span>';
       $('installBtn').innerHTML = icon('download') + '<span>Install app</span>';
       $('installBtn').hidden = appIsInstalled();
-      $('supportPassBtn').innerHTML = icon('check') + '<span>Support Pass</span>';
+      $('supportPassBtn').textContent = 'Support Pass';
       $('supportPassBtn').setAttribute('aria-label', 'Open Support Pass plans and restore form');
       $('supportPassBtn').title = 'Open Support Pass plans and restore form';
       $('supporterBadge').hidden = !supportPassRuntime.active;
@@ -1935,7 +1939,8 @@
         case 'view-less': ui.more.delete(id); renderFiles(); break;
         case 'open-support-pass': openSupportPassDialog(); break;
         case 'support-tab': renderSupportPassForm(el.dataset.tab); break;
-        case 'pass-checkout': beginPassCheckout(el.dataset.plan); break;
+        case 'select-pass-plan': selectPassPlan(el.dataset.plan); break;
+        case 'pass-continue-checkout': beginPassCheckout(); break;
         case 'retry-pass-claim': claimReturnedPass(el.dataset.reference); break;
         case 'copy-pass-code': copySupportPassCode(); break;
         case 'remove-support-pass': confirmRemoveSupportPass(); break;
@@ -2992,7 +2997,7 @@
 
 
     /* Support Pass: local verification and Worker API requests. */
-    const supportPassRuntime = { payload: null, verified: false, refreshRequired: false, refreshFailed: false, refreshError: '', active: false, refreshing: false, claiming: false, tab: 'plans' };
+    const supportPassRuntime = { payload: null, verified: false, refreshRequired: false, refreshFailed: false, refreshError: '', active: false, refreshing: false, claiming: false, checkoutStarting: false, selectedPlan: null, tab: 'plans' };
     let supportPassExpiryTimer = null;
     const PASS_CLAIM_KEY_PREFIX = 'claim:';
     const PASS_CLAIM_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -3481,17 +3486,19 @@
       supportPassRuntime.tab = tab === 'restore' ? 'restore' : 'plans';
       const restore = supportPassRuntime.tab === 'restore';
       const active = supportPassRuntime.active;
+      const email = $('passEmail') ? $('passEmail').value : '';
       const passCode = String(kvGet(KEY_SUPPORT_PASS_CODE, '') || '');
       const expiresAt = supportPassRuntime.payload && Number(supportPassRuntime.payload.exp);
       const hasStoredPass = !!kvGet(KEY_SUPPORT_PASS_TOKEN, '') || !!passCode;
+      cleanupExpiredPassClaimSecrets();
       const pendingReferences = readPendingPassClaimReferences();
       const refreshNotice = !active && (supportPassRuntime.refreshRequired || supportPassRuntime.refreshFailed) ?
         '<p class="small-print" role="status">' + esc(supportPassRuntime.refreshError || 'Connect to the internet to refresh and verify your Support Pass.') + '</p>' : '';
       const pendingClaimNotice = pendingReferences.length ?
         '<p class="small-print" role="status">Check each saved purchase separately. Retrying does not start another payment.</p>' +
-        pendingReferences.map(function (reference, index) {
+        pendingReferences.map(function (reference) {
           return '<button type="button" class="btn btn-ghost btn-small" data-action="retry-pass-claim" data-reference="' +
-            esc(reference) + '">Check saved purchase ' + (index + 1) + '</button>';
+            esc(reference) + '">Finish a payment you started</button>';
         }).join('') : '';
       const showPassSummary = active || (hasStoredPass && Number.isFinite(expiresAt));
       const passSummary = showPassSummary ?
@@ -3521,13 +3528,54 @@
           (active ? '<p class="small-print">New time is added to the end of your current pass.</p>' : '') +
           '<label class="field"><span>Email</span><input type="email" id="passEmail" maxlength="100" autocomplete="email" placeholder="you@example.com" required></label>' +
           '<p class="error-text" id="supportPassError" role="alert">' + esc(error || '') + '</p>' +
-          '<div class="field"><span>Choose your plan</span><div class="pass-plans">' +
-          '<button type="button" class="btn btn-ghost" data-action="pass-checkout" data-plan="30d">30-Day Pass (GHS 10)</button>' +
-          '<button type="button" class="btn btn-ghost" data-action="pass-checkout" data-plan="90d">90-Day Semester Pass (GHS 15)</button></div></div>' +
-          '<p class="small-print">Payment is completed securely on the payment provider\u2019s page.</p>' +
-          '<div class="dlg-actions"><button type="button" class="btn btn-ghost" data-action="close-dialog">Close</button></div>') +
+          '<div class="field"><span>Choose your plan</span><div class="pass-plans" role="radiogroup" aria-label="Support Pass plans">' +
+          PASS_PLANS.map(function (plan) {
+            const label = active ? (plan.id === '30d' ? 'Extend by 1 month' : 'Extend by 2 months') : plan.label;
+            return '<button type="button" role="radio" aria-checked="' + (supportPassRuntime.selectedPlan === plan.id) +
+              '" class="btn btn-ghost pass-plan' + (supportPassRuntime.selectedPlan === plan.id ? ' is-selected' : '') +
+              '" data-action="select-pass-plan" data-plan="' + esc(plan.id) + '"><strong>' + esc(label) +
+              '</strong><span>' + esc(plan.detail) + ' · ' + esc(plan.price) + '</span>' +
+              (plan.note ? '<small>' + esc(plan.note) + '</small>' : '') + '</button>';
+          }).join('') + '</div></div>' +
+          '<p class="pass-summary" id="supportPassSummary" aria-live="polite" hidden></p>' +
+          '<p class="small-print">You\u2019ll pay on Paystack\u2019s secure page, then return here to get your pass code.</p>' +
+          '<div class="dlg-actions"><button type="button" class="btn btn-ghost" data-action="close-dialog">Close</button>' +
+          '<button type="button" class="btn" id="passContinueButton" data-action="pass-continue-checkout" disabled>Continue to payment</button></div>') +
         (hasStoredPass ? '<div class="dlg-actions"><button type="button" class="btn btn-ghost btn-small" data-action="remove-support-pass">Remove pass from this device</button></div>' : '') +
         '</div>';
+      const emailInput = $('passEmail');
+      if (emailInput) emailInput.value = email;
+      updatePassCheckoutState();
+    }
+
+    function selectPassPlan(planId) {
+      if (!PASS_PLANS.some(function (plan) { return plan.id === planId; })) return;
+      supportPassRuntime.selectedPlan = planId;
+      Array.from($('supportPassBody').querySelectorAll('[data-action="select-pass-plan"]')).forEach(function (button) {
+        const selected = button.dataset.plan === planId;
+        button.setAttribute('aria-checked', String(selected));
+        button.classList.toggle('is-selected', selected);
+      });
+      updatePassCheckoutState();
+    }
+
+    function updatePassCheckoutState() {
+      const emailInput = $('passEmail');
+      const button = $('passContinueButton');
+      if (!emailInput || !button) return;
+      const email = emailInput.value.trim();
+      const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+      const plan = PASS_PLANS.find(function (item) { return item.id === supportPassRuntime.selectedPlan; });
+      const summary = $('supportPassSummary');
+      const canContinue = validEmail && !!plan && !supportPassRuntime.checkoutStarting;
+      button.disabled = !canContinue;
+      button.textContent = supportPassRuntime.checkoutStarting ? 'Opening payment page…' : 'Continue to payment';
+      if (summary) {
+        summary.hidden = !validEmail || !plan;
+        summary.textContent = validEmail && plan ?
+          (supportPassRuntime.active ? (plan.id === '30d' ? 'Extend by 1 month' : 'Extend by 2 months') : plan.label) +
+          ', ' + plan.price + ', for ' + email : '';
+      }
     }
 
     function confirmRemoveSupportPass() {
@@ -3570,20 +3618,23 @@
       if (!$('supportPassDialog').open) $('supportPassDialog').showModal();
     }
 
-    async function beginPassCheckout(plan) {
+    async function beginPassCheckout() {
       const emailInput = $('passEmail');
       const error = $('supportPassError');
       if (!emailInput || !error) return;
       const email = emailInput.value.trim();
+      const plan = PASS_PLANS.find(function (item) { return item.id === supportPassRuntime.selectedPlan; });
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         error.textContent = 'Please enter a valid email address.';
         emailInput.focus();
         return;
       }
-      if (plan !== '30d' && plan !== '90d') return;
+      if (!plan || supportPassRuntime.checkoutStarting) return;
+      supportPassRuntime.checkoutStarting = true;
+      updatePassCheckoutState();
       try {
         error.textContent = '';
-        const result = await passApiRequest('checkout', { email: email, plan: plan, user_id: '' });
+        const result = await passApiRequest('checkout', { email: email, plan: plan.id, user_id: '' });
         const authorization = new URL(result.authorization_url);
         if (authorization.protocol !== 'https:' || authorization.hostname !== 'checkout.paystack.com' ||
             authorization.username || authorization.password || authorization.port) {
@@ -3597,10 +3648,13 @@
         if (!savePassClaimSecret(reference, result.claim_secret)) {
           throw new Error('Checkout was not opened because this device could not save the purchase activation details. No payment has been started. Try again later or contact deskall.gh@gmail.com for help.');
         }
-        track('checkout_started', { plan: analyticsPassPlan(plan) });
+        track('checkout_started', { plan: analyticsPassPlan(plan.id) });
         window.location.assign(authorization.href);
       } catch (e) {
         error.textContent = e.message || 'Could not start checkout. Please try again.';
+      } finally {
+        supportPassRuntime.checkoutStarting = false;
+        updatePassCheckoutState();
       }
     }
 
@@ -3871,6 +3925,7 @@
 
     /* Saves the note shortly after you stop typing. */
     document.addEventListener('input', function (e) {
+      if (e.target.id === 'passEmail') updatePassCheckoutState();
       if (e.target.id !== 'noteWidget') return;
       const v = e.target.value;
       clearTimeout(noteTimer);

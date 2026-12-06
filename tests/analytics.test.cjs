@@ -91,7 +91,7 @@ test('success events, production domain, and privacy copy are configured', funct
   assert.match(html, /data-domains="study-desk-offline\.onrender\.com"/);
   assert.match(source, /We count anonymous actions, such as adding a deadline, never what you write\./);
   assert.match(source, /track\('file_added', \{ type: analyticsFileType\(r\) \}\)/);
-  assert.match(source, /track\('checkout_started', \{ plan: analyticsPassPlan\(plan\) \}\)/);
+  assert.match(source, /track\('checkout_started', \{ plan: analyticsPassPlan\(plan\.id\) \}\)/);
   assert.match(source, /track\('pass_activated', \{ plan: analyticsPassPlan\(supportPassRuntime\.payload\.plan\) \}\)/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /CACHE_NAME = 'studydesk-v45'/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /CACHE_NAME = 'studydesk-v46'/);
 });
