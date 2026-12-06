@@ -89,6 +89,7 @@ test('a fresh dashboard offers Add a class and Add a deadline together', functio
   const context = vm.createContext({
     state: { deadlines: [], timetable: [] },
     sortedDeadlines: function () { return []; },
+    nextUpcomingDeadline: function () { return null; },
     $: function () { return hero; },
     Date
   });
@@ -100,6 +101,138 @@ test('a fresh dashboard offers Add a class and Add a deadline together', functio
   assert.match(hero.innerHTML, /data-action="add-class"[^>]*>Add a class/);
   assert.match(hero.innerHTML, /data-action="add-deadline"[^>]*>Add a deadline/);
   assert.equal((hero.innerHTML.match(/<button\b/g) || []).length, 2);
+});
+
+test('the next deadline skips overdue and completed deadlines', function () {
+  const deadlines = [
+    { id: 'overdue', done: false },
+    { id: 'completed', done: true },
+    { id: 'upcoming', done: false }
+  ];
+  const context = vm.createContext({
+    sortedDeadlines: function () { return deadlines; },
+    dueInfo: function (deadline) { return { overdue: deadline.id === 'overdue' }; }
+  });
+  const nextUpcomingDeadline = vm.runInContext(
+    getSource('function nextUpcomingDeadline()', '/* Counts files added') + '\nnextUpcomingDeadline;',
+    context
+  );
+
+  assert.equal(nextUpcomingDeadline().id, 'upcoming');
+});
+
+test('the hero says there is no upcoming deadline when only overdue work remains', function () {
+  const hero = { innerHTML: '' };
+  const context = vm.createContext({
+    state: { deadlines: [{ id: 'late', done: false }], timetable: [] },
+    sortedDeadlines: function () { return [{ id: 'late', done: false }]; },
+    nextUpcomingDeadline: function () { return null; },
+    dueInfo: function () { return { overdue: true }; },
+    $: function () { return hero; },
+    Date
+  });
+  const renderHero = vm.runInContext(
+    getSource('function renderHero()', '/* Alerts pop-up */') + '\nrenderHero;',
+    context
+  );
+
+  renderHero();
+  assert.match(hero.innerHTML, /No upcoming deadlines/);
+  assert.match(hero.innerHTML, /Overdue deadlines are listed below/);
+  assert.doesNotMatch(hero.innerHTML, /Overdue by/);
+});
+
+test('the next-deadline widget has a readable empty state', function () {
+  const context = vm.createContext({ nextUpcomingDeadline: function () { return null; } });
+  const widgetCountdown = vm.runInContext(
+    getSource('function widgetCountdown()', '/* Widget: what is due today (and anything overdue). */') + '\nwidgetCountdown;',
+    context
+  );
+  const html = widgetCountdown();
+
+  assert.match(html, /No upcoming deadlines/);
+  assert.match(html, /w-empty-deadline/);
+});
+
+test('deadline copy uses singular hours and plural days', function () {
+  const now = Date.parse('2026-12-06T10:15:00');
+  class FixedDate extends Date {
+    constructor() {
+      if (arguments.length) super(...arguments);
+      else super(now);
+    }
+    static now() { return now; }
+  }
+  const context = vm.createContext({
+    Date: FixedDate,
+    APP_SETTINGS: { URGENT_DAYS: 2, SOON_DAYS: 7 },
+    dayDiff: function () { return 0; },
+    todayStr: function () { return '2026-12-06'; },
+    formatTime: function () { return '10:00 AM'; },
+    dueDateTime: function (deadline) { return new Date(deadline.at); }
+  });
+  const dueInfo = vm.runInContext(
+    getSource('function dueInfo(d)', 'function nextUpcomingDeadline()') + '\ndueInfo;',
+    context
+  );
+
+  assert.equal(dueInfo({ date: '2026-12-06', time: '09:00', at: now - 60 * 60 * 1000 }).label, 'Overdue by 1 hour');
+  assert.equal(dueInfo({ date: '2026-12-06', time: '12:15', at: now + 2 * 60 * 60 * 1000 }).label, 'Due in 2 hours');
+  assert.equal(dueInfo({ date: '2026-12-06', time: '10:15', at: now - 2 * 86400000 }).label, 'Overdue by 2 days');
+});
+
+test('the banner is hidden when it repeats the next deadline card', function () {
+  const banner = { innerHTML: 'shown' };
+  let promptCheck = 0;
+  const context = vm.createContext({
+    ui: { view: 'dashboard', dismissed: new Set() },
+    nextUpcomingDeadline: function () { return { id: 'same-deadline' }; },
+    buildAlerts: function () {
+      return [{ id: 'dl:same-deadline:danger', level: 'danger', deadlineId: 'same-deadline' }];
+    },
+    $: function () { return banner; },
+    maybeShowQueuedPrompt: function () { promptCheck++; }
+  });
+  const renderBanner = vm.runInContext(
+    getSource('function renderBanner()', '/* Redraws everything that is currently visible. */') + '\nrenderBanner;',
+    context
+  );
+
+  renderBanner();
+  assert.equal(banner.innerHTML, '');
+  assert.equal(promptCheck, 1);
+});
+
+test('the alert banner pluralizes remaining deadline attention', function () {
+  const renderBannerCode = getSource('function renderBanner()', '/* Redraws everything that is currently visible. */');
+  function bannerFor(deadlineCount) {
+    const banner = { innerHTML: '' };
+    const alerts = Array.from({ length: deadlineCount }, function (_, index) {
+      return {
+        id: 'deadline-' + index,
+        level: 'danger',
+        title: 'Deadline ' + index,
+        course: 'General',
+        message: 'Due soon',
+        deadlineId: 'id-' + index
+      };
+    });
+    const context = vm.createContext({
+      ui: { view: 'calendar', dismissed: new Set() },
+      nextUpcomingDeadline: function () { return null; },
+      buildAlerts: function () { return alerts; },
+      $: function () { return banner; },
+      esc: function (value) { return String(value); },
+      icon: function () { return ''; },
+      countdownHTML: function () {},
+      maybeShowQueuedPrompt: function () {}
+    });
+    vm.runInContext(renderBannerCode + '\nrenderBanner();', context);
+    return banner.innerHTML;
+  }
+
+  assert.match(bannerFor(2), /1 more deadline needs attention/);
+  assert.match(bannerFor(3), /2 more deadlines need attention/);
 });
 
 test('the calendar header includes local time and date', function () {

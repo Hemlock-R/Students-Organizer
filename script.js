@@ -471,7 +471,9 @@
     const KEY_NOTE = 'note';                    // the Quick note widget text
     const KEY_INSTALL = 'installDismissed';     // when "Install app" was last dismissed
     const KEY_INSTALLED = 'appInstalled';       // true once the browser reported the app was installed (hides the Install button)
+    const KEY_DASHBOARD_PROMPT_DISMISSED = 'studydesk.dashboardPromptDismissed';
     const KEY_ANALYTICS_FIRST_ITEM_ADDED = 'studydesk.analytics.firstItemAdded';
+    let dashboardPromptDismissed = null;
 
     /* Legacy localStorage keys used during migration. */
     const LEGACY_KEYS = {
@@ -804,24 +806,35 @@
     function dueInfo(d) {
       const diff = dayDiff(todayStr(), d.date);
       const at = d.time ? ' at ' + formatTime(d.time) : '';
-      let overdue = diff < 0;
-      if (diff === 0 && d.time) {
-        const due = parseDateStr(d.date);
-        const p = d.time.split(':').map(Number);
-        due.setHours(p[0], p[1], 0, 0);
-        overdue = new Date() > due;
-      }
+      const dueAt = dueDateTime(d);
+      const remainingMs = dueAt.getTime() - Date.now();
+      const overdue = remainingMs < 0;
       if (d.done) return { diff: diff, overdue: false, level: 'done', label: 'Completed' };
       if (overdue) {
-        const label = diff < 0 ? 'Overdue by ' + (-diff) + (diff === -1 ? ' day' : ' days') : 'Overdue' + at;
+        const overdueMs = -remainingMs;
+        let label;
+        if (overdueMs < 86400000) {
+          const hours = Math.max(1, Math.floor(overdueMs / 3600000));
+          label = 'Overdue by ' + hours + (hours === 1 ? ' hour' : ' hours');
+        } else {
+          const days = Math.floor(overdueMs / 86400000);
+          label = 'Overdue by ' + days + (days === 1 ? ' day' : ' days');
+        }
         return { diff: diff, overdue: true, level: 'danger', label: label };
       }
       let label;
-      if (diff === 0) label = 'Due today' + at;
+      if (d.time && remainingMs < 86400000) {
+        const hours = Math.max(1, Math.ceil(remainingMs / 3600000));
+        label = 'Due in ' + hours + (hours === 1 ? ' hour' : ' hours');
+      } else if (diff === 0) label = 'Due today' + at;
       else if (diff === 1) label = 'Due tomorrow' + at;
       else label = 'Due in ' + diff + ' days';
       const level = diff <= APP_SETTINGS.URGENT_DAYS ? 'danger' : (diff <= APP_SETTINGS.SOON_DAYS ? 'warn' : 'calm');
       return { diff: diff, overdue: false, level: level, label: label };
+    }
+
+    function nextUpcomingDeadline() {
+      return sortedDeadlines().find(function (d) { return !d.done && !dueInfo(d).overdue; }) || null;
     }
 
     /* Counts files added to a folder during the current week. */
@@ -937,9 +950,6 @@
       $('addDeadlineBtn').innerHTML = icon('plus') + '<span>Add deadline</span>';
       $('installBtn').innerHTML = icon('download') + '<span>Install app</span>';
       $('installBtn').hidden = appIsInstalled();
-      $('supportPassBtn').textContent = 'Support Pass';
-      $('supportPassBtn').setAttribute('aria-label', 'Open Support Pass plans and restore form');
-      $('supportPassBtn').title = 'Open Support Pass plans and restore form';
       $('supporterBadge').hidden = !supportPassRuntime.active;
       $('storageNote').textContent = storageWorks ? 'Saved on this device only.' : 'Saving is blocked in this browser. Your data lasts until you close the page.';
     }
@@ -953,7 +963,11 @@
 
     /* Draws the colored banner at the top for the most urgent open alert. */
     function renderBanner() {
-      const alerts = buildAlerts().filter(function (a) { return a.level !== 'info' && !ui.dismissed.has(a.id); });
+      const next = ui.view === 'dashboard' ? nextUpcomingDeadline() : null;
+      const activeAlerts = buildAlerts().filter(function (a) {
+        return a.level !== 'info' && !ui.dismissed.has(a.id);
+      });
+      const alerts = activeAlerts.filter(function (a) { return !(next && a.deadlineId === next.id); });
       const area = $('bannerArea');
       if (!alerts.length) {
         area.innerHTML = '';
@@ -961,14 +975,17 @@
         return;
       }
       const top = alerts[0];
-      const more = alerts.length - 1;
+      const more = activeAlerts.filter(function (alert) {
+        return alert.deadlineId && alert.deadlineId !== top.deadlineId;
+      }).length;
+      const moreText = more ? '<small>' + more + ' more deadline' + (more === 1 ? ' needs' : 's need') + ' attention</small>' : '';
       const classHeading = top.classId ?
         (top.classTitle && top.classTitle !== top.course ? esc(top.classTitle) + ' (' + esc(top.course) + ')' : esc(top.course)) : '';
       const bannerText = top.classId ?
         '<div class="banner-text banner-class-text"><strong>' + classHeading + '</strong><span>' + esc(top.message) + countdownHTML(top) + '</span>' +
-        (more > 0 ? '<small>' + more + ' more deadline' + (more > 1 ? 's' : '') + ' need attention</small>' : '') + '</div>' :
+        moreText + '</div>' :
         '<div class="banner-text">' + esc(top.title) + ' (' + esc(top.course) + '): ' + esc(top.message) + countdownHTML(top) +
-        (more > 0 ? '<small>' + more + ' more deadline' + (more > 1 ? 's' : '') + ' need attention</small>' : '') + '</div>';
+        moreText + '</div>';
       area.innerHTML =
         '<div class="banner banner-' + top.level + (top.classId ? ' banner-class' : '') + '" role="alert">' + icon('alert') +
         bannerText +
@@ -998,12 +1015,14 @@
     /* Builds one deadline row (used on the dashboard and under the calendar). */
     function deadlineRowHTML(d) {
       const info = dueInfo(d);
+      const status = info.overdue ? 'Overdue' : (info.level === 'danger' || info.level === 'warn' ? 'Due soon' : '');
       return '<li class="dl-row ' + (d.done ? 'is-done' : '') + '" style="--c:' + courseColor(d.course) + '" data-action="view-deadline" data-id="' + esc(d.id) + '">' +
         '<button class="check ' + (d.done ? 'on' : '') + '" data-action="toggle-deadline" data-id="' + esc(d.id) + '" aria-pressed="' + d.done + '" aria-label="Mark ' + esc(d.title) + (d.done ? ' not done' : ' done') + '">' + (d.done ? icon('check') : '') + '</button>' +
         '<div><div class="dl-title">' + esc(d.title) + '</div>' +
         '<div class="dl-meta"><span class="tag-course">' + esc(courseName(d.course)) + '</span>' +
         '<span class="badge type-' + esc(d.type.toLowerCase()) + '">' + esc(d.type) + '</span></div></div>' +
-        '<div class="dl-due due-' + info.level + '">' + esc(info.label) + '<small>' + esc(formatDate(d.date)) + (d.time ? ', ' + esc(formatTime(d.time)) : '') + '</small></div>' +
+        '<div class="dl-due due-' + info.level + '">' + (status ? '<span class="deadline-status-chip">' + status + '</span> ' : '') +
+        '<span class="dl-due-label">' + esc(info.label) + '</span><small>' + esc(formatDate(d.date)) + (d.time ? ', ' + esc(formatTime(d.time)) : '') + '</small></div>' +
         '<div class="row-actions">' +
         '<button class="icon-btn" data-action="view-deadline" data-id="' + esc(d.id) + '" aria-label="View ' + esc(d.title) + '">' + icon('eye') + '</button>' +
         '<button class="icon-btn danger" data-action="delete-deadline" data-id="' + esc(d.id) + '" aria-label="Delete ' + esc(d.title) + '">' + icon('trash') + '</button>' +
@@ -1024,23 +1043,25 @@
 
     /* The big blue "next deadline" card at the top of the dashboard. */
     function renderHero() {
-      const next = sortedDeadlines().find(function (d) { return !d.done; });
+      const next = nextUpcomingDeadline();
       if (!next) {
         const firstRun = !state.timetable.length && !state.deadlines.length;
+        const hasOverdueDeadlines = sortedDeadlines().some(function (d) { return !d.done && dueInfo(d).overdue; });
         const actions = firstRun
           ? '<div class="hero-actions"><button class="btn" data-action="add-class" data-day="' + new Date().getDay() + '">Add a class</button>' +
             '<button class="btn" data-action="add-deadline">Add a deadline</button></div>'
           : '<button class="btn" data-action="add-deadline">Add a deadline</button>';
         $('heroArea').innerHTML =
-          '<div class="hero"><div><div class="hero-when">' + (state.deadlines.length ? 'You\u2019re all caught up' : 'No deadlines yet') + '</div>' +
-          '<div class="hero-meta">' + (state.deadlines.length ? 'No open deadlines. Add one when your next assignment is announced.' : 'Add your first assignment, quiz or exam and it will show up here.') + '</div></div>' +
+          '<div class="hero"><div><div class="hero-when">No upcoming deadlines</div>' +
+          '<div class="hero-meta">' + (hasOverdueDeadlines ? 'Overdue deadlines are listed below.' : (firstRun ? 'Add your first assignment, quiz or exam and it will show up here.' : 'No open deadlines. Add one when your next assignment is announced.')) + '</div></div>' +
           actions + '</div>';
         return;
       }
       const info = dueInfo(next);
+      const status = info.level === 'danger' || info.level === 'warn' ? '<span class="hero-status-chip">Due soon</span>' : '';
       $('heroArea').innerHTML =
         '<div class="hero ' + (info.level === 'danger' ? 'is-danger' : '') + '" style="--c:' + courseColor(next.course) + '">' +
-        '<div><div class="hero-when">' + esc(info.label) + '</div>' +
+        '<div><div class="hero-when">' + esc(info.label) + status + '</div>' +
         '<div class="hero-title">' + esc(next.title) + ' (' + esc(courseName(next.course)) + ')</div>' +
         '<div class="hero-meta">' + esc(formatDate(next.date)) + (next.time ? ' at ' + esc(formatTime(next.time)) : '') + '</div></div>' +
         '<button class="btn" data-action="view-deadline" data-id="' + esc(next.id) + '">View details</button></div>';
@@ -1080,7 +1101,42 @@
         html += '<ul>' + open.slice(0, 6).map(deadlineRowHTML).join('') + '</ul>';
         if (open.length > 6) html += '<p class="hint" style="margin-top:10px;color:var(--text-muted)">Showing 6 of ' + open.length + '. See all in the calendar.</p>';
       }
+      html += dashboardWidgetSetupPromptHTML();
       $('upcomingCard').innerHTML = html;
+    }
+
+    function dashboardWidgetSetupPromptHTML() {
+      const hasWidgets = WIDGET_CATALOG.some(function (widget) {
+        return widgetAvailableAtLaunch(widget) && state.settings.widgets.indexOf(widget.id) > -1;
+      });
+      if (hasWidgets || isDashboardPromptDismissed()) return '';
+      return '<div class="widget-empty"><div><strong>Make this dashboard yours</strong><span>Add a next-deadline countdown or quick note.</span></div>' +
+        '<div class="widget-empty-actions"><button class="btn btn-ghost btn-small" data-action="goto-widgets">' + icon('plus') +
+        '<span>Add widgets</span></button><button class="btn btn-ghost btn-small" data-action="dismiss-dashboard-prompt">Not now</button></div></div>';
+    }
+
+    function isDashboardPromptDismissed() {
+      if (dashboardPromptDismissed !== null) return dashboardPromptDismissed;
+      try {
+        dashboardPromptDismissed = localStorage.getItem(KEY_DASHBOARD_PROMPT_DISMISSED) === '1';
+      } catch (error) {
+        dashboardPromptDismissed = false;
+        console.warn('Could not read the dashboard prompt preference.', error);
+        toast('Could not read this dashboard preference from this device.');
+      }
+      return dashboardPromptDismissed;
+    }
+
+    function dismissDashboardPrompt() {
+      try {
+        localStorage.setItem(KEY_DASHBOARD_PROMPT_DISMISSED, '1');
+        if (localStorage.getItem(KEY_DASHBOARD_PROMPT_DISMISSED) !== '1') throw new Error('Dashboard preference was not saved.');
+        dashboardPromptDismissed = true;
+        renderUpcoming();
+      } catch (error) {
+        console.warn('Could not save the dashboard prompt preference.', error);
+        toast('Could not remember this dashboard preference. Please try again.');
+      }
     }
 
     /* The weekly checklist: slides for every course, plus your extra tasks. */
@@ -1975,6 +2031,7 @@
         case 'backup-export': hideBackupBanner(); exportBackup(); break;
         case 'backup-later': snoozeBackupBanner(); break;
         case 'dismiss-banner': ui.dismissed.add(id); renderBanner(); maybeShowQueuedPrompt(); break;
+        case 'dismiss-dashboard-prompt': dismissDashboardPrompt(); break;
         case 'toggle-check': toggleCheck(el.dataset.key); break;
         case 'goto-folder': ui.folderId = id; showView('files'); break;
         case 'new-folder': openFolderModal(el.dataset.parent || ''); break;
@@ -3790,8 +3847,7 @@
         return widgetAvailableAtLaunch(w) && ids.indexOf(w.id) > -1;
       });
       if (!selected.length) {
-        area.innerHTML = '<div class="widget-empty"><div><strong>Make this dashboard yours</strong><span>Add a next-deadline countdown or quick note.</span></div>' +
-          '<button class="btn btn-ghost btn-small" data-action="goto-widgets">' + icon('plus') + '<span>Add widgets</span></button></div>';
+        area.innerHTML = '';
         return;
       }
       area.innerHTML = '<div class="widgets">' + selected.map(function (w) { return w.render(); }).join('') + '</div>';
@@ -3837,8 +3893,8 @@
 
     /* Widget: live countdown to the next open deadline. */
     function widgetCountdown() {
-      const next = sortedDeadlines().find(function (d) { return !d.done && !dueInfo(d).overdue; });
-      if (!next) return '<div class="widget"><div class="w-label">Next deadline</div><div class="w-big">None</div><div class="w-sub">Nothing coming up. Enjoy it!</div></div>';
+      const next = nextUpcomingDeadline();
+      if (!next) return '<div class="widget"><div class="w-label">Next deadline</div><div class="w-big w-empty-deadline">No upcoming deadlines</div></div>';
       const iso = dueDateTime(next).toISOString();
       return '<div class="widget w-click" style="border-left:5px solid ' + courseColor(next.course) + '" data-action="view-deadline" data-id="' + esc(next.id) + '">' +
         '<div class="w-label">Next deadline</div><div class="w-big" data-live="countdown" data-due="' + iso + '">' + esc(countdownText(iso)) + '</div>' +

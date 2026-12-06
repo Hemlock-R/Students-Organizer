@@ -93,5 +93,5 @@ test('success events, production domain, and privacy copy are configured', funct
   assert.match(source, /track\('file_added', \{ type: analyticsFileType\(r\) \}\)/);
   assert.match(source, /track\('checkout_started', \{ plan: analyticsPassPlan\(plan\.id\) \}\)/);
   assert.match(source, /track\('pass_activated', \{ plan: analyticsPassPlan\(supportPassRuntime\.payload\.plan\) \}\)/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /CACHE_NAME = 'studydesk-v46'/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), /CACHE_NAME = 'studydesk-v47'/);
 });
